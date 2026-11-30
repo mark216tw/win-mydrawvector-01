@@ -1,0 +1,287 @@
+using MyDrawVector.Core.Geometry;
+using MyDrawVector.Core.Models;
+using MyDrawVector.Core.Serialization;
+using Xunit;
+
+namespace MyDrawVector.Core.Tests;
+
+public sealed class VertexJointTests
+{
+    [Fact]
+    public void PolygonVertex_SerializationRoundTrip_PreservesJointId()
+    {
+        var document = Document.CreateDefault();
+        var polygon = AddPolygon(
+            document,
+            new PointD(0, 0),
+            new PointD(100, 0),
+            new PointD(50, 100));
+        polygon.Vertices[1].JointId = "joint-1";
+
+        var restored = DocumentSerializer.Deserialize(DocumentSerializer.Serialize(document));
+        var restoredPolygon = Assert.IsType<PolygonObject>(Assert.Single(restored.Objects));
+
+        Assert.Equal("joint-1", restoredPolygon.Vertices[1].JointId);
+        Assert.Null(restoredPolygon.Vertices[0].JointId);
+    }
+
+    [Fact]
+    public void ApplyWorldVertices_PreservesJointIdsByIndex()
+    {
+        var document = Document.CreateDefault();
+        var polygon = AddPolygon(
+            document,
+            new PointD(0, 0),
+            new PointD(100, 0),
+            new PointD(50, 100));
+        polygon.Vertices[2].JointId = "joint-2";
+
+        var worldPoints = PolygonGeometry.GetWorldVertices(polygon);
+        PolygonGeometry.ApplyWorldVertices(
+            polygon,
+            worldPoints,
+            [false, false, false]);
+
+        Assert.Equal("joint-2", polygon.Vertices[2].JointId);
+        Assert.Null(polygon.Vertices[0].JointId);
+    }
+
+    [Fact]
+    public void FindNearestVertex_ReturnsClosestTargetAndHonorsExclusions()
+    {
+        var document = Document.CreateDefault();
+        AddPolygon(
+            document,
+            new PointD(0, 0),
+            new PointD(100, 0),
+            new PointD(50, 100));
+        var second = AddPolygon(
+            document,
+            new PointD(300, 0),
+            new PointD(400, 0),
+            new PointD(350, 100));
+
+        var target = VertexJointService.FindNearestVertex(
+            document,
+            new PointD(305, 4),
+            10);
+
+        Assert.NotNull(target);
+        Assert.Same(second, target.Value.Polygon);
+        Assert.Equal(0, target.Value.VertexIndex);
+
+        var excluded = VertexJointService.FindNearestVertex(
+            document,
+            new PointD(305, 4),
+            10,
+            new HashSet<VertexRef> { new(second, 0) });
+        Assert.Null(excluded);
+    }
+
+    [Fact]
+    public void FindNearestVertex_SkipsLockedLayer()
+    {
+        var document = Document.CreateDefault();
+        AddPolygon(
+            document,
+            new PointD(0, 0),
+            new PointD(100, 0),
+            new PointD(50, 100));
+        document.Layers[0].IsLocked = true;
+
+        var target = VertexJointService.FindNearestVertex(document, new PointD(2, 2), 10);
+
+        Assert.Null(target);
+    }
+
+    [Fact]
+    public void MoveMembers_UpdatesEveryJointMemberWithoutMovingOtherVertices()
+    {
+        var document = Document.CreateDefault();
+        var first = AddPolygon(
+            document,
+            new PointD(0, 0),
+            new PointD(100, 0),
+            new PointD(50, 100));
+        var second = AddPolygon(
+            document,
+            new PointD(100, 0),
+            new PointD(200, 0),
+            new PointD(150, 100));
+
+        first.Vertices[1].JointId = "shared";
+        second.Vertices[0].JointId = "shared";
+
+        var members = VertexJointService.CollectJointMembers(document, first, 1);
+        Assert.Equal(2, members.Count);
+
+        var snapshots = VertexJointService.CreateSnapshots(members);
+        VertexJointService.MoveMembers(snapshots, new PointD(140, 30));
+
+        AssertClose(new PointD(140, 30), PolygonGeometry.GetWorldVertices(first)[1]);
+        AssertClose(new PointD(140, 30), PolygonGeometry.GetWorldVertices(second)[0]);
+        AssertClose(new PointD(0, 0), PolygonGeometry.GetWorldVertices(first)[0]);
+        AssertClose(new PointD(50, 100), PolygonGeometry.GetWorldVertices(first)[2]);
+        AssertClose(new PointD(200, 0), PolygonGeometry.GetWorldVertices(second)[1]);
+        AssertClose(new PointD(150, 100), PolygonGeometry.GetWorldVertices(second)[2]);
+    }
+
+    [Fact]
+    public void Weld_MergesExistingJointGroups()
+    {
+        var document = Document.CreateDefault();
+        var first = AddPolygon(
+            document,
+            new PointD(0, 0),
+            new PointD(100, 0),
+            new PointD(50, 100));
+        var second = AddPolygon(
+            document,
+            new PointD(100, 0),
+            new PointD(200, 0),
+            new PointD(150, 100));
+        var third = AddPolygon(
+            document,
+            new PointD(300, 0),
+            new PointD(400, 0),
+            new PointD(350, 100));
+
+        first.Vertices[1].JointId = "left";
+        second.Vertices[0].JointId = "left";
+        third.Vertices[0].JointId = "right";
+
+        var jointId = VertexJointService.Weld(
+            document,
+            new VertexRef(first, 1),
+            new VertexRef(third, 0),
+            new PointD(320, 10));
+
+        Assert.Equal(jointId, first.Vertices[1].JointId);
+        Assert.Equal(jointId, second.Vertices[0].JointId);
+        Assert.Equal(jointId, third.Vertices[0].JointId);
+        AssertClose(new PointD(320, 10), PolygonGeometry.GetWorldVertices(first)[1]);
+        AssertClose(new PointD(320, 10), PolygonGeometry.GetWorldVertices(second)[0]);
+        AssertClose(new PointD(320, 10), PolygonGeometry.GetWorldVertices(third)[0]);
+    }
+
+    [Fact]
+    public void BreakJoints_ClearsEveryJointId()
+    {
+        var document = Document.CreateDefault();
+        var polygon = AddPolygon(
+            document,
+            new PointD(0, 0),
+            new PointD(100, 0),
+            new PointD(50, 100));
+        polygon.Vertices[0].JointId = "a";
+        polygon.Vertices[2].JointId = "b";
+
+        Assert.True(VertexJointService.BreakJoints(polygon));
+        Assert.All(polygon.Vertices, vertex => Assert.Null(vertex.JointId));
+        Assert.False(VertexJointService.BreakJoints(polygon));
+    }
+
+    [Fact]
+    public void TranslateJointPartners_MovesPartnerJointVertexOnly()
+    {
+        var document = Document.CreateDefault();
+        var first = AddPolygon(
+            document,
+            new PointD(0, 0),
+            new PointD(100, 0),
+            new PointD(50, 100));
+        var second = AddPolygon(
+            document,
+            new PointD(100, 0),
+            new PointD(200, 0),
+            new PointD(150, 100));
+        first.Vertices[1].JointId = "shared";
+        second.Vertices[0].JointId = "shared";
+
+        first.Transform.CenterX += 40;
+        var changed = VertexJointService.TranslateJointPartners(document, [first]);
+
+        Assert.Single(changed);
+        Assert.Same(second, changed[0]);
+        AssertClose(new PointD(140, 0), PolygonGeometry.GetWorldVertices(second)[0]);
+        AssertClose(new PointD(200, 0), PolygonGeometry.GetWorldVertices(second)[1]);
+        AssertClose(new PointD(150, 100), PolygonGeometry.GetWorldVertices(second)[2]);
+    }
+
+    [Fact]
+    public void JointTranslationSession_AppliesAbsoluteDeltaWithoutAccumulation()
+    {
+        var document = Document.CreateDefault();
+        var first = AddPolygon(
+            document,
+            new PointD(0, 0),
+            new PointD(100, 0),
+            new PointD(50, 100));
+        var second = AddPolygon(
+            document,
+            new PointD(100, 0),
+            new PointD(200, 0),
+            new PointD(150, 100));
+        first.Vertices[1].JointId = "shared";
+        second.Vertices[0].JointId = "shared";
+
+        var session = JointTranslationSession.Create(document, [first]);
+        Assert.NotNull(session);
+
+        session.Apply(10, 5);
+        AssertClose(new PointD(110, 5), PolygonGeometry.GetWorldVertices(second)[0]);
+
+        session.Apply(25, 8);
+        AssertClose(new PointD(125, 8), PolygonGeometry.GetWorldVertices(second)[0]);
+        AssertClose(new PointD(200, 0), PolygonGeometry.GetWorldVertices(second)[1]);
+        AssertClose(new PointD(150, 100), PolygonGeometry.GetWorldVertices(second)[2]);
+    }
+
+    [Fact]
+    public void JointIdMap_RemapsClonesConsistently()
+    {
+        var document = Document.CreateDefault();
+        var first = AddPolygon(
+            document,
+            new PointD(0, 0),
+            new PointD(100, 0),
+            new PointD(50, 100));
+        var second = AddPolygon(
+            document,
+            new PointD(100, 0),
+            new PointD(200, 0),
+            new PointD(150, 100));
+        first.Vertices[1].JointId = "old";
+        second.Vertices[0].JointId = "old";
+
+        var map = VertexJointService.CreateJointIdMap([first, second]);
+        Assert.Single(map);
+        Assert.NotEqual("old", map["old"]);
+
+        VertexJointService.ApplyJointIdMap([first, second], map);
+
+        Assert.Equal(map["old"], first.Vertices[1].JointId);
+        Assert.Equal(map["old"], second.Vertices[0].JointId);
+    }
+
+    private static PolygonObject AddPolygon(Document document, params PointD[] worldPoints)
+    {
+        var polygon = new PolygonObject
+        {
+            LayerId = document.Layers[0].Id,
+        };
+        PolygonGeometry.ApplyWorldVertices(
+            polygon,
+            worldPoints,
+            Enumerable.Repeat(false, worldPoints.Length).ToList());
+        document.Objects.Add(polygon);
+        return polygon;
+    }
+
+    private static void AssertClose(PointD expected, PointD actual, double tolerance = 1e-2)
+    {
+        Assert.True(
+            Math.Abs(expected.X - actual.X) <= tolerance && Math.Abs(expected.Y - actual.Y) <= tolerance,
+            $"Expected ({expected.X}, {expected.Y}) but got ({actual.X}, {actual.Y}).");
+    }
+}

@@ -191,12 +191,17 @@ public static class PolygonGeometry
     public static void ApplyWorldVertices(
         PolygonObject polygon,
         IReadOnlyList<PointD> worldPoints,
-        IReadOnlyList<bool> smoothFlags)
+        IReadOnlyList<bool> smoothFlags,
+        IReadOnlyList<string?>? jointIds = null)
     {
         if (worldPoints.Count == 0)
         {
             return;
         }
+
+        var existingJointIds = jointIds is null
+            ? polygon.Vertices.Select(v => v.JointId).ToList()
+            : null;
 
         var angle = (float)(polygon.Transform.Rotation * Math.PI / 180.0);
         var rotScale = Matrix3x2.CreateScale(polygon.Transform.FlipH ? -1f : 1f, polygon.Transform.FlipV ? -1f : 1f)
@@ -242,7 +247,10 @@ public static class PolygonGeometry
             var nx = spanX > 1e-6 ? (unshifted[i].X - minX) / newWidth : 0.5;
             var ny = spanY > 1e-6 ? (unshifted[i].Y - minY) / newHeight : 0.5;
             var isSmooth = i < smoothFlags.Count && smoothFlags[i];
-            newVertices.Add(new PolygonVertex(nx, ny, isSmooth));
+            var jointId = jointIds is not null
+                ? (i < jointIds.Count ? jointIds[i] : null)
+                : (existingJointIds is not null && i < existingJointIds.Count ? existingJointIds[i] : null);
+            newVertices.Add(new PolygonVertex(nx, ny, isSmooth, jointId));
         }
 
         polygon.Vertices = newVertices;

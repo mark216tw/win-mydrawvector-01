@@ -263,6 +263,8 @@ public sealed partial class EditorViewModel : ObservableObject
         }
 
         var clones = CloneSelection();
+        var clonePolygons = clones.OfType<PolygonObject>().ToList();
+        VertexJointService.ApplyJointIdMap(clonePolygons, VertexJointService.CreateJointIdMap(clonePolygons));
         foreach (var clone in clones)
         {
             clone.Id = Guid.NewGuid().ToString("N");
@@ -291,6 +293,8 @@ public sealed partial class EditorViewModel : ObservableObject
         }
 
         var pasted = new List<SceneObject>();
+        var pastedPolygons = source.OfType<PolygonObject>().ToList();
+        var jointIdMap = VertexJointService.CreateJointIdMap(pastedPolygons);
         foreach (var item in source)
         {
             var clone = item.Clone();
@@ -300,6 +304,11 @@ public sealed partial class EditorViewModel : ObservableObject
             clone.Transform.CenterY += 16;
             clone.LayerId = CurrentLayer.Id;
             clone.ZIndex = _document.NextZIndex(CurrentLayer.Id);
+            if (clone is PolygonObject polygon)
+            {
+                VertexJointService.ApplyJointIdMap([polygon], jointIdMap);
+            }
+
             _document.Objects.Add(clone);
             pasted.Add(clone);
         }
@@ -553,6 +562,7 @@ public sealed partial class EditorViewModel : ObservableObject
             ? new RectD(0, 0, _document.Canvas.Width, _document.Canvas.Height)
             : GetSelectionBounds();
 
+        var movedPolygons = Selection.OfType<PolygonObject>().ToList();
         foreach (var item in Selection)
         {
             var bounds = item.WorldBounds;
@@ -579,6 +589,7 @@ public sealed partial class EditorViewModel : ObservableObject
             }
         }
 
+        VertexJointService.TranslateJointPartners(_document, movedPolygons);
         MarkDirty();
     }
 

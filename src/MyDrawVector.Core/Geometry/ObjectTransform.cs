@@ -67,6 +67,32 @@ public sealed class ObjectTransform
         return new RectD(minX, minY, maxX - minX, maxY - minY);
     }
 
+    public void RotateAround(PointD pivot, double degrees)
+    {
+        var radians = degrees * Math.PI / 180.0;
+        var cos = Math.Cos(radians);
+        var sin = Math.Sin(radians);
+        var dx = CenterX - pivot.X;
+        var dy = CenterY - pivot.Y;
+        CenterX = pivot.X + (dx * cos) - (dy * sin);
+        CenterY = pivot.Y + (dx * sin) + (dy * cos);
+        Rotation = NormalizeAngle(Rotation + degrees);
+    }
+
+    public void ScaleAround(PointD anchor, double scaleX, double scaleY)
+    {
+        CenterX = anchor.X + ((CenterX - anchor.X) * scaleX);
+        CenterY = anchor.Y + ((CenterY - anchor.Y) * scaleY);
+        Width = Math.Max(0, Width * scaleX);
+        Height = Math.Max(0, Height * scaleY);
+    }
+
+    public static double NormalizeAngle(double degrees)
+    {
+        var normalized = degrees % 360;
+        return normalized < 0 ? normalized + 360 : normalized;
+    }
+
     public ObjectTransform Clone()
     {
         return new ObjectTransform

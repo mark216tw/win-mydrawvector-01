@@ -61,6 +61,7 @@ MyDrawVector 是一套 Windows 桌面向量繪圖應用程式，使用 WinUI 3�
 | 日誌 | Microsoft.Extensions.Logging 10.0.14 | 自訂檔案 provider |
 | 序列化 | System.Text.Json | CamelCase、列舉字串、多型 `type` |
 | 容器 | System.IO.Compression | ZIP 儲存與載入 |
+| SVG／PDF | PDFsharp 6.2.4、SkiaSharp 3.119.2 | PDF 向量輸出與系統字型子集嵌入；SkiaSharp 用於字型表取出與文字量測 |
 | 測試 | xUnit 2.9.3 | `MyDrawVector.Core.Tests` |
 | 套件管理 | Central Package Management | `Directory.Packages.props` |
 
@@ -208,20 +209,21 @@ AppInstance.FindOrRegisterForKey("MyDrawVector")
 1. 套用主題與 `RenderAll()`。
 2. 延後執行 `FitToPage()`。
 3. 啟動自動儲存計時器。
-4. 嘗試恢復自動儲存；若無，再開啟啟動檔案。
+4. 有指定啟動檔案時先開啟指定檔案；失敗才退回載入草稿。
+5. 沒有指定啟動檔案時直接載入草稿；沒有草稿則維持空白文件。
 
 ### 5.6 關閉流程
 
 ```text
 AppWindow.Closing
-  ├─ 無未儲存變更 → 允許關閉
-  └─ 有未儲存變更 → Cancel + PromptCloseAsync
-                         ├─ 儲存 → SaveAsync
-                         ├─ 不儲存 → 允許關閉（保留 autosave）
-                         └─ 取消 → 留在視窗
+  └─ Cancel + SaveDraftAndCloseAsync
+        ├─ 停止自動儲存計時器
+        ├─ SaveDraftAsync（文件、圖片資產、原始路徑、IsDirty）
+        ├─ 儲存失敗 → 記錄 warning
+        └─ 允許關閉 → Close()
 ```
 
-`Closed` 時會停止計時器、取消事件訂閱、保存視窗位置與大小、保存鉛筆樣式，最後寫入設定。
+關閉時不詢問是否儲存；`SaveDraftAsync` 與自動儲存共用 `SemaphoreSlim`，避免同時寫入草稿。`Closed` 時會停止計時器、取消事件訂閱、保存視窗位置與大小、保存鉛筆樣式，最後寫入設定；不再刪除草稿。
 
 ---
 
@@ -243,6 +245,8 @@ AppWindow.Closing
 | `ImageObject` | `Core/Models/ImageObject.cs` | 圖片資產參照 |
 | `ObjectTransform` | `Core/Geometry/ObjectTransform.cs` | 中心、尺寸、旋轉、翻轉、矩陣 |
 | `PolygonGeometry` | `Core/Geometry/PolygonGeometry.cs` | Catmull-Rom 轉貝茲段、邊線命中與無漂移正規化 |
+| `VertexJointService` | `Core/Geometry/VertexJointService.cs` | 多邊形共用頂點查詢、拖曳快照、Weld／Unweld、整塊平移同步與複製映射 |
+| `EdgeSnapService` | `Core/Geometry/EdgeSnapService.cs` | 多邊形最近邊查詢、邊線插點、頂點對邊線焊接與整體移動吸附 |
 | `GridSnap` | `Core/Geometry/GridSnap.cs` | 格線吸附計算 |
 | `RectD` | `Core/Geometry/RectD.cs` | 矩形值型別 |
 | `UndoManager` | `Core/History/UndoManager.cs` | 快照式復原與合併 |
@@ -365,17 +369,20 @@ M = Translate(-Width/2, -Height/2)
 
 ### 8.4 縮放與旋轉
 
-- 縮放：將拖曳量投影到物件旋轉後的軸，依控制點調整寬高與中心。
+- 縮放：單選時將拖曳量投影到物件旋轉後的軸，依控制點調整寬高與中心；多選時以群組外框與固定錨點計算比例，套用到每個物件的中心、寬高。
 - 鎖定比例：取最大縮放比，確保不小於 8 DIP。
-- 旋轉：以物件中心計算角度差；`Shift` 吸附 15°。
+- 旋轉：單選以物件中心計算角度差；多選以群組外框中心為樞紐，對每個物件套用繞點旋轉；`Shift` 吸附 15°。
 - 翻轉：切換區域軸 scale 正負號，保留旗標。
+- 多選非等比例縮放旋轉中的物件時，因 `ObjectTransform` 不支援剪切，結果為近似外框縮放。
+- 多邊形在選取工具下單擊即進入頂點編輯，並可同時拖曳移動；進入後仍可操作外框縮放與旋轉控制點，不必切換模式，拖曳與縮放維持既有吸附。
 
-### 8.5 格線吸附
+### 8.5 吸附
 
-- 格線間距 20 DIP，每 100 DIP 為主格線。
-- 吸附容差 8 DIP。
-- 套用於移動、縮放與建立圖形。
-- 拖曳時按住 `Alt` 可暫時停用。
+- 格線間距 20 DIP，每 100 DIP 為主格線；容差 8 DIP，套用於移動、縮放與建立圖形。
+- 多邊形頂點吸附半徑 12 DIP、邊線吸附半徑 10 DIP；優先序為頂點 → 邊線 → 格線。
+- 邊線吸附會以世界座標尋找最近邊；拖曳頂點放開時於目標邊插入頂點並建立共用點。
+- 整體移動時以被移動圖形的頂點對其他多邊形邊線做平移吸附，不插入頂點。
+- 拖曳時按住 `Alt` 可暫時停用所有吸附。
 
 ---
 
@@ -433,8 +440,9 @@ ViewMatrix = Scale(zoom) * Translate(pan)
 
 - 選取框與控制點繪製在螢幕座標 overlay，不隨縮放變粗。
 - 單選：多邊形選取框、8 個控制點、旋轉連接線與手柄。
-- 多選：虛線外框，不顯示個別控制點。
+- 多選：群組虛線外框、每個選取物件的淡色外框、8 個群組控制點、旋轉連接線與手柄。
 - 控制點半徑 9 DIP，旋轉手柄半徑 12 DIP。
+- 頂點編輯：同時顯示選取框與控制點、輪廓導引線、頂點控制點、邊線插點預覽與邊線吸附標記。
 - 浮動工具列依 `RasterizationScale` 與多選狀態快取尺寸。
 
 ---
@@ -453,9 +461,10 @@ Pointer 事件集中由 `CanvasHost` 處理，物件視覺元素不參與命中�
 
 1. 將焦點交給 `FocusSink`。
 2. 中鍵／右鍵／平移工具／空白鍵 → 開始平移。
-3. 單選時先檢查控制點與旋轉手柄。
-4. 命中物件 → 切換目前圖層、處理多選、開始移動。
-5. 未命中 → 依工具執行框選、文字、鉛筆或建立圖形。
+3. 頂點編輯模式：依序檢查頂點、外框控制點、邊線插點、圖形內部移動，最後才視為離開編輯。
+4. 單選時先檢查控制點與旋轉手柄。
+5. 命中物件 → 切換目前圖層、處理多選；多邊形在選取工具下單擊即進入頂點編輯，同一次拖曳可移動整個圖形並維持吸附。
+6. 未命中 → 依工具執行框選、文字、鉛筆或建立圖形。
 
 ### 10.3 手勢
 
@@ -497,7 +506,7 @@ Pointer 事件集中由 `CanvasHost` 處理，物件視覺元素不參與命中�
 `EditorViewModel.ChangeVersion` 是單調遞增計數：
 
 - `MarkDirty()`、`Undo()`、`Redo()` 時遞增。
-- 自動儲存會比對 `_lastAutosavedVersion`，內容未變就不重寫。
+- 自動草稿會比對 `_lastAutosavedVersion`，內容未變就不重寫；關閉時仍會寫入最終草稿。
 
 ---
 
@@ -624,6 +633,7 @@ assets/
 - 自動儲存以 `ChangeVersion` 去重。
 - 圖片顯示使用 `BitmapImage`，資產以內容雜湊去重。
 - 匯出 PNG 使用記憶體編碼後寫檔。
+- SVG 由 `Document` 直接產生向量標記；PDF 由 PDFsharp 繪製向量頁面，字型資料依使用到的字族快取。
 - 目前屬性面板調整仍可能整份更新；大型文件可再優化為只更新選取物件。
 
 ---
@@ -648,6 +658,8 @@ assets/
 - `SerializationTests`：物件往返、列舉、未知欄位行為。
 - `DocumentPackageTests`：ZIP 儲存／載入、資產、損壞檔案。
 - `UndoManagerTests`：復原／重做、上限、合併。
+- `PolygonTests`、`VertexJointTests`、`EdgeSnapTests`：多邊形幾何、共用點連動與邊線吸附。
+- `ExportTests`：SVG 標記、隱藏圖層、透明背景、圖片內嵌與 PDF 頁面／字型嵌入。
 
 測試只針對 Core，UI 流程仍需手動驗證。建議手動測試清單：
 
@@ -658,9 +670,11 @@ assets/
 - 500 物件縮放平移。
 - 大型圖片插入與縮放。
 - 存檔／開啟／復原／重做。
-- 當機恢復。
+- 關閉草稿暫存與一般啟動自動載入。
 - 檔案關聯與單一實例。
 - PNG 透明與 2× 匯出。
+- SVG／PDF 匯出：中文字、圖片、旋轉、虛線與透明背景。
+- 多邊形頂點編輯中縮放／旋轉／內部拖曳、邊線吸附插點與共用點連動。
 
 ---
 
@@ -673,7 +687,8 @@ assets/
 - 文件 JSON 未保留未知欄位，跨版本相容性有限。
 - 屬性面板更新仍可能造成不必要的重繪。
 - 高 DPI、Windows 10 1809、高對比與 ARM64 實機測試仍不完整。
-- 尚未實作群組、智慧參考線、範本、均分、跨圖層搬移、SVG／JPG／PDF 匯出與列印。
+- 尚未實作群組、智慧參考線、範本、均分、跨圖層搬移、JPG 匯出與列印。
+- PDF 文字需可取得的系統字型；缺少時以替代字型輸出，且不支援複雜文字排版。
 
 ---
 

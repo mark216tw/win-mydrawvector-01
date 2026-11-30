@@ -10,6 +10,8 @@ public sealed class AutosaveInfo
     public string? OriginalPath { get; set; }
 
     public DateTime SavedAt { get; set; }
+
+    public bool? IsDirty { get; set; }
 }
 
 public sealed class AutosaveService
@@ -37,7 +39,8 @@ public sealed class AutosaveService
     public async Task SaveAsync(
         Document document,
         IReadOnlyDictionary<string, StoredImage> images,
-        string? originalPath)
+        string? originalPath,
+        bool isDirty)
     {
         Directory.CreateDirectory(_folder);
         var assets = images.ToDictionary(
@@ -50,6 +53,7 @@ public sealed class AutosaveService
         {
             OriginalPath = originalPath,
             SavedAt = DateTime.Now,
+            IsDirty = isDirty,
         };
         var temp = MetadataPath + ".tmp";
         await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(info, JsonOptions));

@@ -1,4 +1,5 @@
 ﻿using System.Numerics;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Windows.ApplicationModel.Resources;
 using Microsoft.UI;
@@ -12,6 +13,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
+using MyDrawVector.Core.Export;
 using MyDrawVector.Core.Geometry;
 using MyDrawVector.Core.Models;
 using MyDrawVector.Controls;
@@ -136,10 +138,11 @@ public sealed partial class MainWindow : Window
     private string _themeColor = AppThemePalette.DefaultId;
     private bool _isApplyingZoom;
     private bool _isPanning;
-    private bool _isClosingPrompt;
+    private bool _isClosingForDraft;
     private bool _isAutosaving;
     private bool _isPickingImage;
     private bool _allowClose;
+    private readonly SemaphoreSlim _autosaveGate = new(1, 1);
     private readonly UISettings _uiSettings = new();
     private readonly RectangleGeometry _objectClip = new();
     private readonly RectangleGeometry _previewClip = new();
@@ -170,6 +173,13 @@ public sealed partial class MainWindow : Window
     private double _startRotation;
     private List<(SceneObject Object, ObjectTransform Transform)> _dragStartStates = [];
     private SceneObject? _dragObject;
+    private bool _isGroupTransform;
+    private RectD _groupStartBounds;
+    private JointTranslationSession? _jointTranslationSession;
+    private bool _jointsBrokenForTransform;
+    private int _hoveredHandleIndex = -1;
+    private MoveSnapSession? _moveSnapSession;
+    private PointD? _moveEdgeSnapPreview;
     private List<SceneObject> _objectClipboard = [];
     private List<PointD> _pencilWorldPoints = [];
     private XamlPath? _previewShape;
@@ -477,35 +487,53 @@ public sealed partial class MainWindow : Window
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_allowClose || !_viewModel.IsDirty || _isClosingPrompt)
+        if (_allowClose)
         {
             return;
         }
 
         args.Cancel = true;
-        _ = PromptCloseAsync();
+        _ = SaveDraftAndCloseAsync();
     }
 
-    private async Task PromptCloseAsync()
+    private async Task SaveDraftAndCloseAsync()
     {
-        if (_isClosingPrompt)
+        if (_isClosingForDraft)
         {
             return;
         }
 
-        _isClosingPrompt = true;
+        _isClosingForDraft = true;
         try
         {
-            if (await ConfirmSaveAsync())
-            {
-                _autosave.Delete();
-                _allowClose = true;
-                Close();
-            }
+            _autosaveTimer.Stop();
+            await SaveDraftAsync(_viewModel.IsDirty);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Draft save on close failed");
         }
         finally
         {
-            _isClosingPrompt = false;
+            _allowClose = true;
+            Close();
+        }
+    }
+
+    private async Task SaveDraftAsync(bool isDirty)
+    {
+        await _autosaveGate.WaitAsync();
+        try
+        {
+            await _autosave.SaveAsync(
+                _viewModel.Document,
+                _assets.Images,
+                _viewModel.CurrentFilePath,
+                isDirty);
+        }
+        finally
+        {
+            _autosaveGate.Release();
         }
     }
 
@@ -513,10 +541,6 @@ public sealed partial class MainWindow : Window
     {
         _uiSettings.ColorValuesChanged -= OnSystemColorValuesChanged;
         _autosaveTimer.Stop();
-        if (!_viewModel.IsDirty)
-        {
-            _autosave.Delete();
-        }
 
         var presenterState = (_appWindow.Presenter as OverlappedPresenter)?.State;
         if (presenterState == OverlappedPresenterState.Maximized)
@@ -552,12 +576,18 @@ public sealed partial class MainWindow : Window
         });
 
         _autosaveTimer.Start();
-        var recovered = await TryRecoverAutosaveAsync();
-        if (!recovered && !string.IsNullOrWhiteSpace(_startupFile))
+        if (!string.IsNullOrWhiteSpace(_startupFile))
         {
             var path = _startupFile;
             _startupFile = null;
-            _ = OpenPathAsync(path, confirm: false);
+            if (!await OpenPathAsync(path, confirm: false))
+            {
+                await TryLoadDraftAsync();
+            }
+        }
+        else
+        {
+            await TryLoadDraftAsync();
         }
     }
 
@@ -1330,6 +1360,24 @@ public sealed partial class MainWindow : Window
         if (selection.Count > 1)
         {
             var bounds = _viewModel.GetSelectionBounds();
+            var itemBrush = new SolidColorBrush(Color.FromArgb(150, 0, 120, 215));
+            foreach (var item in selection)
+            {
+                var itemOutline = new Polygon
+                {
+                    Stroke = itemBrush,
+                    StrokeThickness = 1,
+                    Fill = null,
+                    IsHitTestVisible = false,
+                };
+                foreach (var corner in item.Transform.GetWorldCorners())
+                {
+                    itemOutline.Points.Add(WorldToScreen(corner));
+                }
+
+                OverlayCanvas.Children.Add(itemOutline);
+            }
+
             var topLeft = WorldToScreen(new PointD(bounds.X, bounds.Y));
             var bottomRight = WorldToScreen(new PointD(bounds.Right, bounds.Bottom));
             var outline = new Rectangle
@@ -1345,6 +1393,17 @@ public sealed partial class MainWindow : Window
             Canvas.SetLeft(outline, topLeft.X);
             Canvas.SetTop(outline, topLeft.Y);
             OverlayCanvas.Children.Add(outline);
+
+            var groupHandles = GetGroupHandleScreenPoints(bounds);
+            for (var i = 0; i < groupHandles.Length; i++)
+            {
+                AddHandleVisual(groupHandles[i], i == _hoveredHandleIndex);
+            }
+
+            var groupRotation = GetGroupRotationHandleScreenPoints(bounds);
+            AddRotationHandleVisual(groupRotation.Anchor, groupRotation.Handle, selectionBrush);
+
+            RenderMoveEdgeSnapPreview();
             PositionSelectionActions();
             return;
         }
@@ -1357,6 +1416,14 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        RenderSelectionTransformOverlay(selected);
+        RenderMoveEdgeSnapPreview();
+        PositionSelectionActions();
+    }
+
+    private void RenderSelectionTransformOverlay(SceneObject selected)
+    {
+        var selectionBrush = new SolidColorBrush(Colors.DodgerBlue);
         var corners = selected.Transform.GetWorldCorners().Select(WorldToScreen).ToList();
         var polygon = new Polygon
         {
@@ -1374,42 +1441,96 @@ public sealed partial class MainWindow : Window
         OverlayCanvas.Children.Add(polygon);
 
         var handles = GetHandleScreenPoints(selected);
-        foreach (var point in handles)
+        for (var i = 0; i < handles.Length; i++)
         {
-            AddHandleVisual(point);
+            AddHandleVisual(handles[i], i == _hoveredHandleIndex);
         }
 
         var rotation = GetRotationHandleScreenPoints(selected);
         if (rotation is not null)
         {
-            var (topCenter, rotatePoint) = rotation.Value;
-            var rotationLine = new Line
-            {
-                X1 = topCenter.X,
-                Y1 = topCenter.Y,
-                X2 = rotatePoint.X,
-                Y2 = rotatePoint.Y,
-                Stroke = selectionBrush,
-                StrokeThickness = 1.5,
-                IsHitTestVisible = false,
-            };
-            OverlayCanvas.Children.Add(rotationLine);
-
-            var rotateHandle = new Ellipse
-            {
-                Width = 14,
-                Height = 14,
-                Fill = new SolidColorBrush(Colors.White),
-                Stroke = selectionBrush,
-                StrokeThickness = 2,
-                IsHitTestVisible = false,
-            };
-            Canvas.SetLeft(rotateHandle, rotatePoint.X - 7);
-            Canvas.SetTop(rotateHandle, rotatePoint.Y - 7);
-            OverlayCanvas.Children.Add(rotateHandle);
+            AddRotationHandleVisual(rotation.Value.Anchor, rotation.Value.Handle, selectionBrush);
         }
+    }
 
-        PositionSelectionActions();
+    private void AddRotationHandleVisual(Point anchor, Point handle, Brush selectionBrush)
+    {
+        var rotationLine = new Line
+        {
+            X1 = anchor.X,
+            Y1 = anchor.Y,
+            X2 = handle.X,
+            Y2 = handle.Y,
+            Stroke = selectionBrush,
+            StrokeThickness = 1.5,
+            IsHitTestVisible = false,
+        };
+        OverlayCanvas.Children.Add(rotationLine);
+
+        var rotateHandle = new Ellipse
+        {
+            Width = 14,
+            Height = 14,
+            Fill = _hoveredHandleIndex == 8
+                ? selectionBrush
+                : new SolidColorBrush(Colors.White),
+            Stroke = selectionBrush,
+            StrokeThickness = 2,
+            IsHitTestVisible = false,
+        };
+        Canvas.SetLeft(rotateHandle, handle.X - 7);
+        Canvas.SetTop(rotateHandle, handle.Y - 7);
+        OverlayCanvas.Children.Add(rotateHandle);
+    }
+
+    private void RenderMoveEdgeSnapPreview()
+    {
+        if (_moveEdgeSnapPreview is PointD point)
+        {
+            RenderEdgeSnapMarker(point);
+        }
+    }
+
+    private void RenderEdgeSnapMarker(PointD world)
+    {
+        var screen = WorldToScreen(world);
+        var brush = new SolidColorBrush(Color.FromArgb(255, 240, 128, 0));
+        var ring = new Ellipse
+        {
+            Width = 16,
+            Height = 16,
+            Fill = new SolidColorBrush(Color.FromArgb(48, 240, 128, 0)),
+            Stroke = brush,
+            StrokeThickness = 2,
+            IsHitTestVisible = false,
+        };
+        Canvas.SetLeft(ring, screen.X - 8);
+        Canvas.SetTop(ring, screen.Y - 8);
+        OverlayCanvas.Children.Add(ring);
+
+        var dot = new Ellipse
+        {
+            Width = 6,
+            Height = 6,
+            Fill = brush,
+            IsHitTestVisible = false,
+        };
+        Canvas.SetLeft(dot, screen.X - 3);
+        Canvas.SetTop(dot, screen.Y - 3);
+        OverlayCanvas.Children.Add(dot);
+    }
+
+    private static InputSystemCursorShape GetHandleCursor(int handle)
+    {
+        return handle switch
+        {
+            0 or 4 => InputSystemCursorShape.SizeNorthwestSoutheast,
+            2 or 6 => InputSystemCursorShape.SizeNortheastSouthwest,
+            1 or 5 => InputSystemCursorShape.SizeNorthSouth,
+            3 or 7 => InputSystemCursorShape.SizeWestEast,
+            8 => InputSystemCursorShape.SizeAll,
+            _ => InputSystemCursorShape.Arrow,
+        };
     }
 
     private void PositionSelectionActions()
@@ -1422,7 +1543,7 @@ public sealed partial class MainWindow : Window
 
         var multi = _viewModel.Selection.Count > 1;
         var multiVisibility = multi ? Visibility.Collapsed : Visibility.Visible;
-        ActionRotateButton.Visibility = multiVisibility;
+        ActionRotateButton.Visibility = Visibility.Visible;
         ActionFlipHorizontalButton.Visibility = multiVisibility;
         ActionFlipVerticalButton.Visibility = multiVisibility;
 
@@ -1465,7 +1586,7 @@ public sealed partial class MainWindow : Window
         SelectionActions.Visibility = Visibility.Collapsed;
     }
 
-    private void AddHandleVisual(Point point)
+    private void AddHandleVisual(Point point, bool isHighlighted = false)
     {
         var handle = new Rectangle
         {
@@ -1473,7 +1594,9 @@ public sealed partial class MainWindow : Window
             Height = 9,
             RadiusX = 1,
             RadiusY = 1,
-            Fill = new SolidColorBrush(Colors.White),
+            Fill = isHighlighted
+                ? new SolidColorBrush(Colors.DodgerBlue)
+                : new SolidColorBrush(Colors.White),
             Stroke = new SolidColorBrush(Colors.DodgerBlue),
             StrokeThickness = 1.5,
             IsHitTestVisible = false,
@@ -1530,6 +1653,51 @@ public sealed partial class MainWindow : Window
 
         var rotate = GetRotationHandleScreenPoints(item);
         if (rotate is not null && Distance(rotate.Value.Handle, screenPoint) <= HandleRadius + 3)
+        {
+            return 8;
+        }
+
+        return -1;
+    }
+
+    private Point[] GetGroupHandleScreenPoints(RectD bounds)
+    {
+        var local = new[]
+        {
+            new PointD(bounds.X, bounds.Y),
+            new PointD(bounds.CenterX, bounds.Y),
+            new PointD(bounds.Right, bounds.Y),
+            new PointD(bounds.Right, bounds.CenterY),
+            new PointD(bounds.Right, bounds.Bottom),
+            new PointD(bounds.CenterX, bounds.Bottom),
+            new PointD(bounds.X, bounds.Bottom),
+            new PointD(bounds.X, bounds.CenterY),
+        };
+
+        return local.Select(WorldToScreen).ToArray();
+    }
+
+    private (Point Anchor, Point Handle) GetGroupRotationHandleScreenPoints(RectD bounds)
+    {
+        var offset = 24 / Math.Max(0.1, _zoom);
+        var anchor = WorldToScreen(new PointD(bounds.CenterX, bounds.Y));
+        var handle = WorldToScreen(new PointD(bounds.CenterX, bounds.Y - offset));
+        return (anchor, handle);
+    }
+
+    private int HitTestGroupHandle(RectD bounds, Point screenPoint)
+    {
+        var handles = GetGroupHandleScreenPoints(bounds);
+        for (var i = 0; i < handles.Length; i++)
+        {
+            if (Distance(handles[i], screenPoint) <= HandleRadius)
+            {
+                return i;
+            }
+        }
+
+        var rotate = GetGroupRotationHandleScreenPoints(bounds);
+        if (Distance(rotate.Handle, screenPoint) <= HandleRadius + 3)
         {
             return 8;
         }
@@ -1624,6 +1792,17 @@ public sealed partial class MainWindow : Window
                 return;
             }
         }
+        else if (_viewModel.Selection.Count > 1)
+        {
+            var groupHandle = HitTestGroupHandle(_viewModel.GetSelectionBounds(), screenPoint);
+            if (groupHandle >= 0)
+            {
+                BeginGroupTransformGesture(groupHandle, screenPoint, worldPoint);
+                CanvasHost.CapturePointer(e.Pointer);
+                e.Handled = true;
+                return;
+            }
+        }
 
         var hit = HitTestObject(worldPoint);
         if (hit is not null)
@@ -1645,11 +1824,43 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
+            if (_viewModel.Selection.Count > 1 && _viewModel.Selection.Contains(hit))
+            {
+                BeginMoveGesture(screenPoint, worldPoint);
+                CanvasHost.CapturePointer(e.Pointer);
+                e.Handled = true;
+                return;
+            }
+
+            if (hit is PolygonObject polygon && _tool == EditorTool.Select)
+            {
+                EnterPolygonEditMode(polygon);
+                if (ReferenceEquals(_editingPolygon, polygon))
+                {
+                    BeginMoveGesture(screenPoint, worldPoint);
+                    CanvasHost.CapturePointer(e.Pointer);
+                    e.Handled = true;
+                    return;
+                }
+            }
+
             if (!_viewModel.Selection.Contains(hit))
             {
                 _viewModel.Select(hit, additive: false);
             }
 
+            BeginMoveGesture(screenPoint, worldPoint);
+            CanvasHost.CapturePointer(e.Pointer);
+            e.Handled = true;
+            return;
+        }
+
+        if (_tool == EditorTool.Select &&
+            !isCtrl &&
+            !isShift &&
+            _viewModel.Selection.Count > 1 &&
+            _viewModel.GetSelectionBounds().Contains(worldPoint.X, worldPoint.Y))
+        {
             BeginMoveGesture(screenPoint, worldPoint);
             CanvasHost.CapturePointer(e.Pointer);
             e.Handled = true;
@@ -1779,9 +1990,11 @@ public sealed partial class MainWindow : Window
                 MoveSelection(worldPoint);
                 break;
             case DragMode.Resize:
-                var lockAspect = _dragObject is ImageObject
-                    ? !IsKeyDown(VirtualKey.Shift)
-                    : IsKeyDown(VirtualKey.Shift);
+                var lockAspect = _isGroupTransform
+                    ? IsKeyDown(VirtualKey.Shift)
+                    : _dragObject is ImageObject
+                        ? !IsKeyDown(VirtualKey.Shift)
+                        : IsKeyDown(VirtualKey.Shift);
                 ResizeSelection(worldPoint, lockAspect);
                 break;
             case DragMode.Rotate:
@@ -1868,6 +2081,16 @@ public sealed partial class MainWindow : Window
         _isPanning = false;
         _gestureBeforeJson = null;
         _gestureChanged = false;
+        _dragStartStates.Clear();
+        _dragObject = null;
+        _isGroupTransform = false;
+        _groupStartBounds = default;
+        _resizeHandle = -1;
+        _jointTranslationSession = null;
+        _jointsBrokenForTransform = false;
+        _moveSnapSession = null;
+        _moveEdgeSnapPreview = null;
+        _hoveredHandleIndex = -1;
         PreviewCanvas.Children.Clear();
         RenderAll();
     }
@@ -2007,6 +2230,7 @@ public sealed partial class MainWindow : Window
     private void BeginTransformGesture(int handle, Point screenPoint, PointD worldPoint)
     {
         HideSelectionActions();
+        _hoveredHandleIndex = -1;
         var item = _viewModel.Selection[0];
         _dragMode = handle == 8 ? DragMode.Rotate : DragMode.Resize;
         _resizeHandle = handle;
@@ -2016,8 +2240,76 @@ public sealed partial class MainWindow : Window
         _dragStartStates = [(item, item.Transform.Clone())];
         _gestureBeforeJson = Core.Serialization.DocumentSerializer.SerializeCompact(_viewModel.Document);
         _gestureChanged = false;
+        _jointsBrokenForTransform = false;
+        _jointTranslationSession = null;
         _startRotation = item.Transform.Rotation;
         _startAngle = AngleFromCenter(item.Transform, worldPoint);
+    }
+
+    private void BeginGroupTransformGesture(int handle, Point screenPoint, PointD worldPoint)
+    {
+        HideSelectionActions();
+        _hoveredHandleIndex = -1;
+        _groupStartBounds = _viewModel.GetSelectionBounds();
+        _dragMode = handle == 8 ? DragMode.Rotate : DragMode.Resize;
+        _isGroupTransform = true;
+        _resizeHandle = handle;
+        _dragObject = null;
+        _dragStartScreen = screenPoint;
+        _dragStartWorld = worldPoint;
+        _dragStartStates = _viewModel.Selection
+            .Select(item => (item, item.Transform.Clone()))
+            .ToList();
+        _gestureBeforeJson = Core.Serialization.DocumentSerializer.SerializeCompact(_viewModel.Document);
+        _gestureChanged = false;
+        _jointsBrokenForTransform = false;
+        _jointTranslationSession = null;
+        _moveSnapSession = null;
+        _moveEdgeSnapPreview = null;
+        _startAngle = Math.Atan2(
+            worldPoint.Y - _groupStartBounds.CenterY,
+            worldPoint.X - _groupStartBounds.CenterX);
+    }
+
+    private void BreakJointsForTransformIfNeeded()
+    {
+        if (_jointsBrokenForTransform || _dragObject is not PolygonObject polygon)
+        {
+            return;
+        }
+
+        _jointsBrokenForTransform = true;
+        if (VertexJointService.BreakJoints(polygon))
+        {
+            _gestureChanged = true;
+            _viewModel.SetStatus("縮放或旋轉圖形時已解除共用點");
+        }
+    }
+
+    private void BreakJointsForGroupTransformIfNeeded()
+    {
+        if (_jointsBrokenForTransform)
+        {
+            return;
+        }
+
+        _jointsBrokenForTransform = true;
+        var brokeJoints = false;
+        foreach (var polygon in _viewModel.Selection.OfType<PolygonObject>())
+        {
+            brokeJoints |= VertexJointService.BreakJoints(polygon);
+        }
+
+        if (brokeJoints)
+        {
+            _gestureChanged = true;
+            _viewModel.SetStatus("縮放或旋轉圖形時已解除共用點");
+        }
+    }
+
+    private static bool BreakPolygonJoints(SceneObject item)
+    {
+        return item is PolygonObject polygon && VertexJointService.BreakJoints(polygon);
     }
 
     private void BeginMoveGesture(Point screenPoint, PointD worldPoint)
@@ -2029,6 +2321,29 @@ public sealed partial class MainWindow : Window
         _dragStartStates = _viewModel.Selection
             .Select(item => (item, item.Transform.Clone()))
             .ToList();
+        var movedPolygons = _viewModel.Selection.OfType<PolygonObject>().ToList();
+        _jointTranslationSession = JointTranslationSession.Create(
+            _viewModel.Document,
+            movedPolygons);
+        _moveSnapSession = null;
+        _moveEdgeSnapPreview = null;
+        if (movedPolygons.Count > 0)
+        {
+            var excluded = new HashSet<PolygonObject>();
+            if (_jointTranslationSession is not null)
+            {
+                foreach (var partner in _jointTranslationSession.AffectedPolygons)
+                {
+                    excluded.Add(partner);
+                }
+            }
+
+            _moveSnapSession = MoveSnapSession.Create(
+                _viewModel.Document,
+                movedPolygons,
+                excluded);
+        }
+
         _gestureBeforeJson = Core.Serialization.DocumentSerializer.SerializeCompact(_viewModel.Document);
         _gestureChanged = false;
     }
@@ -2040,7 +2355,26 @@ public sealed partial class MainWindow : Window
     {
         var dx = worldPoint.X - _dragStartWorld.X;
         var dy = worldPoint.Y - _dragStartWorld.Y;
-        if (IsSnappingEnabled && _dragStartStates.Count > 0)
+        _moveEdgeSnapPreview = null;
+
+        var snapped = false;
+        if (_moveSnapSession is not null && !IsKeyDown(VirtualKey.Menu))
+        {
+            snapped = _moveSnapSession.TrySnap(
+                dx,
+                dy,
+                PolygonEdgeSnapRadius / Math.Max(0.0001, _zoom),
+                out var snappedPoint,
+                out var offset);
+            if (snapped)
+            {
+                dx += offset.X;
+                dy += offset.Y;
+                _moveEdgeSnapPreview = snappedPoint;
+            }
+        }
+
+        if (!snapped && IsSnappingEnabled && _dragStartStates.Count > 0)
         {
             var anchor = _dragStartStates[0].Transform;
             dx = GridSnap.Snap(anchor.CenterX + dx, GridSize, SnapThreshold) - anchor.CenterX;
@@ -2057,16 +2391,35 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        if (_jointTranslationSession is not null)
+        {
+            foreach (var partner in _jointTranslationSession.Apply(dx, dy))
+            {
+                if (_visuals.TryGetValue(partner.Id, out var visual))
+                {
+                    UpdateVisual(visual, partner);
+                }
+            }
+        }
+
         _gestureChanged = true;
         RenderOverlay();
     }
 
     private void ResizeSelection(PointD worldPoint, bool lockAspect)
     {
+        if (_isGroupTransform)
+        {
+            ResizeGroup(worldPoint, lockAspect);
+            return;
+        }
+
         if (_dragObject is null || _dragStartStates.Count == 0)
         {
             return;
         }
+
+        BreakJointsForTransformIfNeeded();
 
         var start = _dragStartStates[0].Transform;
         var matrix = start.ToMatrix();
@@ -2172,12 +2525,109 @@ public sealed partial class MainWindow : Window
         RenderOverlay();
     }
 
+    private void ResizeGroup(PointD worldPoint, bool lockAspect)
+    {
+        if (_dragStartStates.Count == 0 ||
+            _groupStartBounds.Width <= 0 ||
+            _groupStartBounds.Height <= 0)
+        {
+            return;
+        }
+
+        BreakJointsForGroupTransformIfNeeded();
+
+        var start = _groupStartBounds;
+        var handle = _resizeHandle;
+        var changesX = handle is 0 or 2 or 3 or 4 or 6 or 7;
+        var changesY = handle is 0 or 1 or 2 or 4 or 5 or 6;
+        var leftChanging = handle is 0 or 6 or 7;
+        var rightChanging = handle is 2 or 3 or 4;
+        var topChanging = handle is 0 or 1 or 2;
+        var bottomChanging = handle is 4 or 5 or 6;
+
+        var anchorX = leftChanging ? start.Right : rightChanging ? start.X : start.CenterX;
+        var anchorY = topChanging ? start.Bottom : bottomChanging ? start.Y : start.CenterY;
+        var anchor = new PointD(anchorX, anchorY);
+
+        var scaleX = 1.0;
+        if (changesX)
+        {
+            var startDistance = leftChanging ? anchorX - start.X : start.Right - anchorX;
+            var pointerDistance = leftChanging ? anchorX - worldPoint.X : worldPoint.X - anchorX;
+            scaleX = startDistance > 0 ? pointerDistance / startDistance : 1;
+        }
+
+        var scaleY = 1.0;
+        if (changesY)
+        {
+            var startDistance = topChanging ? anchorY - start.Y : start.Bottom - anchorY;
+            var pointerDistance = topChanging ? anchorY - worldPoint.Y : worldPoint.Y - anchorY;
+            scaleY = startDistance > 0 ? pointerDistance / startDistance : 1;
+        }
+
+        if (lockAspect)
+        {
+            var uniform = changesX && changesY
+                ? Math.Max(scaleX, scaleY)
+                : changesX
+                    ? scaleX
+                    : scaleY;
+            scaleX = uniform;
+            scaleY = uniform;
+        }
+
+        var targetWidth = start.Width * scaleX;
+        var targetHeight = start.Height * scaleY;
+        if (IsSnappingEnabled && !lockAspect)
+        {
+            if (changesX)
+            {
+                targetWidth = GridSnap.Snap(targetWidth, GridSize, SnapThreshold);
+            }
+
+            if (changesY)
+            {
+                targetHeight = GridSnap.Snap(targetHeight, GridSize, SnapThreshold);
+            }
+        }
+
+        targetWidth = Math.Max(MinObjectSize, targetWidth);
+        targetHeight = Math.Max(MinObjectSize, targetHeight);
+        scaleX = targetWidth / start.Width;
+        scaleY = targetHeight / start.Height;
+
+        foreach (var (item, itemStart) in _dragStartStates)
+        {
+            var target = itemStart.Clone();
+            target.ScaleAround(anchor, scaleX, scaleY);
+            item.Transform.CenterX = target.CenterX;
+            item.Transform.CenterY = target.CenterY;
+            item.Transform.Width = Math.Max(MinObjectSize, target.Width);
+            item.Transform.Height = Math.Max(MinObjectSize, target.Height);
+            if (_visuals.TryGetValue(item.Id, out var visual))
+            {
+                UpdateVisual(visual, item);
+            }
+        }
+
+        _gestureChanged = true;
+        RenderOverlay();
+    }
+
     private void RotateSelection(PointD worldPoint, bool snap)
     {
+        if (_isGroupTransform)
+        {
+            RotateGroup(worldPoint, snap);
+            return;
+        }
+
         if (_dragObject is null)
         {
             return;
         }
+
+        BreakJointsForTransformIfNeeded();
 
         var current = AngleFromCenter(_dragObject.Transform, worldPoint);
         var rotation = _startRotation + ((current - _startAngle) * 180 / Math.PI);
@@ -2202,6 +2652,40 @@ public sealed partial class MainWindow : Window
         RenderOverlay();
     }
 
+    private void RotateGroup(PointD worldPoint, bool snap)
+    {
+        if (_dragStartStates.Count == 0)
+        {
+            return;
+        }
+
+        BreakJointsForGroupTransformIfNeeded();
+
+        var pivot = new PointD(_groupStartBounds.CenterX, _groupStartBounds.CenterY);
+        var current = Math.Atan2(worldPoint.Y - pivot.Y, worldPoint.X - pivot.X);
+        var degrees = (current - _startAngle) * 180 / Math.PI;
+        if (snap)
+        {
+            degrees = Math.Round(degrees / 15) * 15;
+        }
+
+        foreach (var (item, start) in _dragStartStates)
+        {
+            var target = start.Clone();
+            target.RotateAround(pivot, degrees);
+            item.Transform.CenterX = target.CenterX;
+            item.Transform.CenterY = target.CenterY;
+            item.Transform.Rotation = target.Rotation;
+            if (_visuals.TryGetValue(item.Id, out var visual))
+            {
+                UpdateVisual(visual, item);
+            }
+        }
+
+        _gestureChanged = true;
+        RenderOverlay();
+    }
+
     private void FinishTransformGesture()
     {
         if (_gestureChanged && _gestureBeforeJson is not null)
@@ -2214,7 +2698,14 @@ public sealed partial class MainWindow : Window
         _gestureChanged = false;
         _dragStartStates.Clear();
         _dragObject = null;
+        _isGroupTransform = false;
+        _groupStartBounds = default;
         _resizeHandle = -1;
+        _jointTranslationSession = null;
+        _jointsBrokenForTransform = false;
+        _moveSnapSession = null;
+        _moveEdgeSnapPreview = null;
+        _hoveredHandleIndex = -1;
     }
 
     private void BeginMarquee(Point screenPoint, bool additive)
@@ -2707,7 +3198,7 @@ public sealed partial class MainWindow : Window
 
             if (selection.Count > 1)
             {
-                NoSelectionText.Text = "已選取多個物件。可移動、對齊、調整物件順序；縮放與旋轉請單獨操作。";
+                NoSelectionText.Text = "已選取多個物件。可整組拖曳移動，並用外框把手一起縮放、旋轉、對齊。";
                 NoSelectionText.Visibility = Visibility.Visible;
             }
             else if (primary is not null)
@@ -3018,6 +3509,11 @@ public sealed partial class MainWindow : Window
         }
 
         _viewModel.PushUndo();
+        if (BreakPolygonJoints(PrimarySelection))
+        {
+            _viewModel.SetStatus("旋轉圖形時已解除共用點");
+        }
+
         PrimarySelection.Transform.Rotation = angle;
         _viewModel.MarkDirty();
     }
@@ -3030,6 +3526,11 @@ public sealed partial class MainWindow : Window
         }
 
         _viewModel.PushUndo();
+        if (BreakPolygonJoints(PrimarySelection))
+        {
+            _viewModel.SetStatus("翻轉圖形時已解除共用點");
+        }
+
         PrimarySelection.Transform.FlipH = !PrimarySelection.Transform.FlipH;
         _viewModel.MarkDirty();
     }
@@ -3042,6 +3543,11 @@ public sealed partial class MainWindow : Window
         }
 
         _viewModel.PushUndo();
+        if (BreakPolygonJoints(PrimarySelection))
+        {
+            _viewModel.SetStatus("翻轉圖形時已解除共用點");
+        }
+
         PrimarySelection.Transform.FlipV = !PrimarySelection.Transform.FlipV;
         _viewModel.MarkDirty();
     }
@@ -3059,9 +3565,27 @@ public sealed partial class MainWindow : Window
         }
 
         _viewModel.PushUndo();
-        foreach (var item in _viewModel.Selection)
+        var brokeJoints = false;
+        if (_viewModel.Selection.Count > 1)
         {
-            item.Transform.Rotation = (item.Transform.Rotation + 90) % 360;
+            var bounds = _viewModel.GetSelectionBounds();
+            var pivot = new PointD(bounds.CenterX, bounds.CenterY);
+            foreach (var item in _viewModel.Selection)
+            {
+                brokeJoints |= BreakPolygonJoints(item);
+                item.Transform.RotateAround(pivot, 90);
+            }
+        }
+        else
+        {
+            var item = _viewModel.Selection[0];
+            brokeJoints |= BreakPolygonJoints(item);
+            item.Transform.Rotation = ObjectTransform.NormalizeAngle(item.Transform.Rotation + 90);
+        }
+
+        if (brokeJoints)
+        {
+            _viewModel.SetStatus("旋轉圖形時已解除共用點");
         }
 
         _viewModel.MarkDirty();
@@ -4450,11 +4974,11 @@ public sealed partial class MainWindow : Window
         BuildRecentFilesMenu();
     }
 
-    private async Task OpenPathAsync(string path, bool confirm, bool addToRecent = true)
+    private async Task<bool> OpenPathAsync(string path, bool confirm, bool addToRecent = true)
     {
         if (confirm && !await ConfirmSaveAsync())
         {
-            return;
+            return false;
         }
 
         try
@@ -4475,6 +4999,7 @@ public sealed partial class MainWindow : Window
                 BuildRecentFilesMenu();
             }
 
+            _autosave.Delete();
             _hasFitted = false;
             AutosaveText.Text = string.Empty;
             HideDeleteToast();
@@ -4484,53 +5009,62 @@ public sealed partial class MainWindow : Window
                 FitToPage();
             });
             _viewModel.SetStatus($"已開啟 {IOPath.GetFileName(path)}");
+            return true;
         }
         catch (Exception exception)
         {
             _logger.LogError(exception, "Open failed");
             await ShowMessageAsync("無法開啟檔案", exception.Message);
+            return false;
         }
     }
 
-    private async Task<bool> TryRecoverAutosaveAsync()
+    private async Task<bool> TryLoadDraftAsync()
     {
+        if (!_autosave.HasRecoverable)
+        {
+            return false;
+        }
+
         var info = _autosave.LoadInfo();
         if (info is null)
         {
             return false;
         }
 
-        var source = string.IsNullOrWhiteSpace(info.OriginalPath)
-            ? "未命名文件"
-            : IOPath.GetFileName(info.OriginalPath);
-        var dialog = new ContentDialog
+        try
         {
-            XamlRoot = RootGrid.XamlRoot,
-            RequestedTheme = CurrentDialogTheme,
-            Title = "發現未儲存的工作",
-            Content = $"上次編輯的「{source}」尚未儲存（{info.SavedAt:yyyy/MM/dd HH:mm}）。是否要恢復？",
-            PrimaryButtonText = "恢復",
-            SecondaryButtonText = "捨棄",
-            CloseButtonText = "稍後",
-            DefaultButton = ContentDialogButton.Primary,
-        };
+            var (document, assetBytes) = await _fileService.OpenAsync(_autosave.DocumentPath);
+            foreach (var asset in document.Assets)
+            {
+                if (assetBytes.TryGetValue(asset.Id, out var bytes))
+                {
+                    await _assets.LoadAsync(asset, bytes);
+                }
+            }
 
-        var result = await dialog.ShowAsync();
-        if (result == ContentDialogResult.Primary)
-        {
-            await OpenPathAsync(_autosave.DocumentPath, confirm: false, addToRecent: false);
-            _viewModel.CurrentFilePath = info.OriginalPath;
-            _viewModel.MarkDirty();
-            _viewModel.SetStatus("已恢復上次未儲存的內容");
+            var originalPath = !string.IsNullOrWhiteSpace(info.OriginalPath) && File.Exists(info.OriginalPath)
+                ? info.OriginalPath
+                : null;
+            _viewModel.SetDocument(document, originalPath, resetHistory: true);
+            _viewModel.IsDirty = info.IsDirty ?? true;
+            _lastAutosavedVersion = _viewModel.ChangeVersion;
+            _hasFitted = false;
+            AutosaveText.Text = $"已載入上次草稿 {info.SavedAt:HH:mm}";
+            HideDeleteToast();
+            _viewModel.SetStatus("已載入上次草稿");
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                RenderAll();
+                FitToPage();
+            });
             return true;
         }
-
-        if (result == ContentDialogResult.Secondary)
+        catch (Exception exception)
         {
-            _autosave.Delete();
+            _logger.LogWarning(exception, "Draft load failed");
+            return false;
         }
-
-        return false;
     }
 
     private async void AutosaveTimer_Tick(object? sender, object e)
@@ -4538,7 +5072,7 @@ public sealed partial class MainWindow : Window
         var version = _viewModel.ChangeVersion;
         if (!_viewModel.IsDirty ||
             _isAutosaving ||
-            _isClosingPrompt ||
+            _isClosingForDraft ||
             !_isLoaded ||
             version == _lastAutosavedVersion)
         {
@@ -4546,9 +5080,14 @@ public sealed partial class MainWindow : Window
         }
 
         _isAutosaving = true;
+        await _autosaveGate.WaitAsync();
         try
         {
-            await _autosave.SaveAsync(_viewModel.Document, _assets.Images, _viewModel.CurrentFilePath);
+            await _autosave.SaveAsync(
+                _viewModel.Document,
+                _assets.Images,
+                _viewModel.CurrentFilePath,
+                isDirty: true);
             _lastAutosavedVersion = version;
             AutosaveText.Text = $"已自動儲存 {DateTime.Now:HH:mm}";
         }
@@ -4558,6 +5097,7 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
+            _autosaveGate.Release();
             _isAutosaving = false;
         }
     }
@@ -4754,6 +5294,103 @@ public sealed partial class MainWindow : Window
             _logger.LogError(exception, "Export failed");
             await ShowMessageAsync("匯出失敗", exception.Message);
         }
+    }
+
+    private async void ExportSvg_Click(object sender, RoutedEventArgs e)
+    {
+        await ExportSvgAsync();
+    }
+
+    private async Task ExportSvgAsync()
+    {
+        try
+        {
+            var file = await PickExportFileAsync("SVG 向量圖", [".svg"]);
+            if (file is null)
+            {
+                return;
+            }
+
+            var svg = SvgExporter.Export(_viewModel.Document, GetExportAssets());
+            await File.WriteAllTextAsync(file.Path, svg, new UTF8Encoding(false));
+            _viewModel.SetStatus($"已匯出 {IOPath.GetFileName(file.Path)}");
+            UpdateChrome();
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "SVG export failed");
+            await ShowMessageAsync("匯出失敗", exception.Message);
+        }
+    }
+
+    private async void ExportPdf_Click(object sender, RoutedEventArgs e)
+    {
+        await ExportPdfAsync();
+    }
+
+    private async Task ExportPdfAsync()
+    {
+        try
+        {
+            var file = await PickExportFileAsync("PDF 文件", [".pdf"]);
+            if (file is null)
+            {
+                return;
+            }
+
+            var pdf = PdfExporter.Export(_viewModel.Document, GetExportAssets());
+            await File.WriteAllBytesAsync(file.Path, pdf);
+            _viewModel.SetStatus($"已匯出 {IOPath.GetFileName(file.Path)}");
+            UpdateChrome();
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "PDF export failed");
+            await ShowMessageAsync("匯出失敗", exception.Message);
+        }
+    }
+
+    private async Task<Microsoft.Windows.Storage.Pickers.PickFileResult?> PickExportFileAsync(
+        string typeName,
+        string[] extensions)
+    {
+        var picker = new PlatformFileSavePicker(_appWindow.Id)
+        {
+            SuggestedFileName = GetSuggestedExportName(),
+            CommitButtonText = "匯出",
+        };
+
+        var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        if (!string.IsNullOrWhiteSpace(documents) && Directory.Exists(documents))
+        {
+            picker.SuggestedStartFolder = documents;
+        }
+
+        picker.FileTypeChoices.Add(typeName, extensions);
+        return await picker.PickSaveFileAsync();
+    }
+
+    private string GetSuggestedExportName()
+    {
+        var current = _viewModel.CurrentFilePath;
+        if (!string.IsNullOrWhiteSpace(current))
+        {
+            var name = IOPath.GetFileNameWithoutExtension(current);
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                return name;
+            }
+        }
+
+        return "我的作品";
+    }
+
+    private Dictionary<string, byte[]> GetExportAssets()
+    {
+        return _assets.Images.ToDictionary(
+            pair => pair.Key,
+            pair => pair.Value.Data,
+            StringComparer.OrdinalIgnoreCase);
     }
 
     private async void UndoButton_Click(object sender, RoutedEventArgs e)
@@ -5138,12 +5775,14 @@ public sealed partial class MainWindow : Window
         }
 
         _viewModel.PushUndo();
+        var movedPolygons = _viewModel.Selection.OfType<PolygonObject>().ToList();
         foreach (var item in _viewModel.Selection)
         {
             item.Transform.CenterX += dx;
             item.Transform.CenterY += dy;
         }
 
+        VertexJointService.TranslateJointPartners(_viewModel.Document, movedPolygons);
         _viewModel.MarkDirty();
         e.Handled = true;
     }

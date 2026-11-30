@@ -48,7 +48,7 @@
   → 調整樣式、位置、圖層
   → 復原／重做微調
   → 儲存 .mydraw
-  → 匯出 PNG
+  → 匯出 PNG／SVG／PDF
   → 關閉程式
 ```
 
@@ -56,7 +56,7 @@
 
 - 開啟損壞檔案 → 顯示錯誤，不讓程式崩潰。
 - 圖片資產遺失 → 顯示半透明佔位，文件仍可編輯。
-- 程式異常結束 → 下次啟動詢問是否恢復自動儲存。
+- 程式異常結束或正常關閉 → 下次一般啟動自動載入最近草稿；若草稿損壞則忽略並以空白文件啟動。
 - 搬移程式資料夾 → 啟動時自動修復檔案關聯。
 - 重複啟動 → 帶回既有視窗並開啟指定檔案。
 
@@ -128,17 +128,18 @@
 
 ### 5.4 輸入與工具模組（App）
 
-- `DragMode` 狀態機處理平移、移動、縮放、旋轉、框選、建立圖形與鉛筆。
+- `DragMode` 狀態機處理平移、移動、縮放、旋轉、框選、建立圖形、鉛筆與多邊形頂點。
 - 工具列舉 `EditorTool` 決定目前工具。
 - 手勢開始時保存文件快照，結束時建立單一復原紀錄。
 - 控制點優先於物件命中；鎖定與隱藏物件不參與畫布選取。
+- 多邊形在選取工具下單擊即進入頂點編輯；頂點編輯與選取變形共用同一模式：頂點優先於外框控制點，控制點優先於邊線插點。
 
 ### 5.5 服務模組（App）
 
 | 服務 | 設計責任 |
 | --- | --- |
 | `SettingsService` | 延遲寫入、舊版遷移、最近檔案 |
-| `AutosaveService` | 週期性快照、恢復中繼資料、刪除 |
+| `AutosaveService` | 週期性與關閉時草稿、草稿中繼資料、刪除 |
 | `FileService` | 將 `StoredImage` 轉為位元組後存開 |
 | `FileAssociationService` | HKCU 關聯建立／移除／檢查 |
 | `ImageAssetStore` | 雜湊去重、解碼、顯示快取 |
@@ -234,7 +235,7 @@ Document
 
 | 欄位 | 說明 |
 | --- | --- |
-| `vertices` | `PolygonVertex` 集合（`x`、`y` 為 0～1 正規化區域座標，`isSmooth` 決定尖角或平滑曲線） |
+| `vertices` | `PolygonVertex` 集合（`x`、`y` 為 0～1 正規化區域座標，`isSmooth` 決定尖角或平滑曲線，`jointId` 標記與其他多邊形共用的頂點） |
 | `fill` | 填色色碼 |
 | `stroke` | 邊框色碼 |
 | `strokeWidth` | 邊框粗細 |
@@ -278,8 +279,8 @@ Main
             → ApplyTheme / RenderAll
             → FitToPage
             → 啟動自動儲存計時器
-            → 嘗試恢復自動儲存
-            → 開啟啟動檔案
+            → 有指定啟動檔案：開啟指定檔案，失敗才載入草稿
+            → 否則：直接載入草稿
 ```
 
 ### 7.2 開啟文件
@@ -358,17 +359,25 @@ Undo
  → RenderAll
 ```
 
-### 7.7 自動儲存與恢復
+### 7.7 草稿暫存與自動載入
 
 ```text
 每 60 秒
  → 文件 dirty 且 ChangeVersion 有變
- → AutosaveService.SaveAsync
+ → SaveDraftAsync(isDirty: true)
  → 更新狀態列
 
+關閉程式
+ → Cancel AppWindow.Closing
+ → 停止自動儲存計時器
+ → SaveDraftAsync(isDirty: 目前狀態)
+ → 允許關閉
+
 下次啟動
- → AutosaveService.HasRecoverable
- → 詢問恢復／捨棄／稍後
+ → 有指定啟動檔案：開啟指定檔案
+ → 否則 AutosaveService.HasRecoverable
+     → 直接載入草稿（不詢問）
+     → 還原原始路徑與 IsDirty
 ```
 
 ### 7.8 匯出 PNG
@@ -378,9 +387,23 @@ Undo
  → 暫時調整場景檢視與背景
  → RenderTargetBitmap
  → 記憶體編碼 PNG
- → File.WriteAllBytesAsync
- → 還原場景狀態
+  → File.WriteAllBytesAsync
+  → 還原場景狀態
 ```
+
+### 7.9 匯出 SVG 與 PDF
+
+```text
+選擇格式與檔名
+ → 從 Document 依圖層順序走訪可見物件
+ → SVG：產生向量標記、內嵌圖片 data URI、文字輸出 tspan
+ → PDF：PDFsharp 建立單頁向量頁面、系統字型子集嵌入
+ → 寫入檔案
+```
+
+- 兩者都只輸出畫布範圍，畫紙外內容裁切。
+- PNG 沿用既有 `RenderTargetBitmap` 流程；SVG／PDF 直接從模型輸出。
+- PDF 頁面尺寸以 DIP × 0.75 換算為 point。
 
 ---
 
@@ -404,6 +427,8 @@ M = T(-W/2, -H/2) × S(flipH, flipV) × R(rotation) × T(center)
 4. 套用最小尺寸 8 DIP。
 5. 依旋轉後軸向量換算中心位移。
 6. 套用格線吸附。
+7. 多邊形在頂點編輯模式同樣使用此流程，並維持格線吸附。
+8. 多選時先以群組外框決定固定錨點與比例，再對每個物件套用中心與寬高縮放；旋轉中的物件為近似結果。
 
 ### 8.3 旋轉
 
@@ -411,6 +436,8 @@ M = T(-W/2, -H/2) × S(flipH, flipV) × R(rotation) × T(center)
 2. 減去起始角度。
 3. `Shift` 時吸附到 15° 倍數。
 4. 正規化到 0～360。
+5. 多邊形在頂點編輯模式同樣使用此流程。
+6. 多選時以群組外框中心為樞紐，計算角度差後對每個物件繞點旋轉並累加自身角度。
 
 ### 8.4 命中測試
 
@@ -419,11 +446,16 @@ M = T(-W/2, -H/2) × S(flipH, flipV) × R(rotation) × T(center)
 - 依物件類型使用矩形、橢圓或線段距離。
 - 圖層由高到低、物件由高 Z 到低 Z。
 
-### 8.5 格線吸附
+### 8.5 吸附
 
 ```text
-snapped = round(value / 20) * 20
-if |value - snapped| <= 8 → 使用 snapped
+格線：snapped = round(value / 20) * 20
+       |value - snapped| <= 8 → 使用 snapped
+
+優先序：頂點 (12 DIP) → 邊線 (10 DIP) → 格線
+邊線：世界座標最近邊段 → 吸附點
+      拖曳頂點放開 → 目標邊插點 + 共用點
+      整體移動 → 僅平移補償，不插點
 ```
 
 ### 8.6 圖片去重
@@ -467,7 +499,7 @@ None ──► PolygonVertex
 任何狀態 ──► None（放開、取消或捕捉遺失）
 ```
 
-狀態轉移由 `CanvasHost` 的 Pointer 事件控制，並以 `_dragMode` 保存目前狀態。
+狀態轉移由 `CanvasHost` 的 Pointer 事件控制，並以 `_dragMode` 保存目前狀態。單擊多邊形會先進入頂點編輯，再以 `Move` 開始同一次拖曳；縮放、旋轉與內部移動分別沿用 `Resize`、`Rotate`、`Move`，頂點拖曳沿用 `PolygonVertex`。多選時命中群組控制點會以同一組 `Resize`／`Rotate` 狀態搭配 `_isGroupTransform` 執行整組變形。
 
 ---
 
@@ -638,6 +670,7 @@ assets/
 - 復原／重做與合併。
 - 自動儲存與恢復。
 - PNG 匯出與透明背景。
+- SVG／PDF 匯出：中文字、圖片、旋轉、虛線與透明背景。
 - x64 與 ARM64 發行。
 - DPI、深色模式、高對比、中文 IME。
 
@@ -664,7 +697,7 @@ assets/
 未來優先項目：
 
 1. 群組／解群組與智慧參考線。
-2. SVG／JPG／PDF 匯出與列印。
+2. JPG 匯出與列印。
 3. 範本庫與均分。
 4. 圖片裁切與更多圖片選項。
 5. 觸控手勢與觸控筆壓感。

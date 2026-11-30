@@ -205,10 +205,15 @@
                     <MenuFlyoutItem x:Uid="SaveMenuItem" Text="儲存" KeyboardAcceleratorTextOverride="Ctrl+S" Click="SaveButton_Click" />
                     <MenuFlyoutItem x:Uid="SaveAsMenuItem" Text="另存" KeyboardAcceleratorTextOverride="Ctrl+Shift+S" Click="SaveAsButton_Click" />
                     <MenuFlyoutSeparator />
-                    <MenuFlyoutSubItem x:Uid="ExportPngMenu" Text="匯出 PNG">
-                        <MenuFlyoutItem Text="1×（標準）" Tag="1" Click="ExportScale_Click" />
-                        <MenuFlyoutItem Text="2×（高畫質）" Tag="2" Click="ExportScale_Click" />
-                        <MenuFlyoutItem Text="3×（超高畫質）" Tag="3" Click="ExportScale_Click" />
+                    <MenuFlyoutSubItem x:Uid="ExportMenu" Text="匯出">
+                        <MenuFlyoutSubItem x:Uid="ExportPngMenu" Text="PNG 圖片">
+                            <MenuFlyoutItem Text="1×（標準）" Tag="1" Click="ExportScale_Click" />
+                            <MenuFlyoutItem Text="2×（高畫質）" Tag="2" Click="ExportScale_Click" />
+                            <MenuFlyoutItem Text="3×（超高畫質）" Tag="3" Click="ExportScale_Click" />
+                        </MenuFlyoutSubItem>
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem x:Uid="ExportSvgMenuItem" Text="SVG 向量圖" Click="ExportSvg_Click" />
+                        <MenuFlyoutItem x:Uid="ExportPdfMenuItem" Text="PDF 文件" Click="ExportPdf_Click" />
                     </MenuFlyoutSubItem>
                 </MenuBarItem>
                 <MenuBarItem x:Uid="EditMenu" Title="編輯">
@@ -619,6 +624,13 @@
                                                     Content="全部轉曲線"
                                                     Style="{StaticResource CommandButtonStyle}" />
                                             </StackPanel>
+                                            <Button
+                                                x:Uid="UnweldVertexButton"
+                                                x:Name="UnweldVertexButton"
+                                                Click="UnweldVertex_Click"
+                                                Content="解除共用點"
+                                                HorizontalAlignment="Stretch"
+                                                Style="{StaticResource CommandButtonStyle}" />
                                             <StackPanel Spacing="4">
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
@@ -657,7 +669,7 @@
                                                 x:Name="PolygonEditHint"
                                                 FontSize="12"
                                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                Text="雙擊圖形進入編輯：拖曳頂點塑形、點擊邊線加點、雙擊頂點切換尖角／平滑、右鍵或 Delete 刪點。"
+                                                Text="點擊多邊形即進入編輯：拖曳頂點塑形、拖曳外框控制點縮放／旋轉、圖形內部拖曳移動、點擊邊線加點、雙擊頂點切換尖角／平滑、右鍵或 Delete 刪點。拖曳與縮放維持吸附，頂點與邊線會自動吸附其他多邊形並建立共用點；按住 Alt 可暫時忽略吸附。"
                                                 TextWrapping="Wrap" />
                                         </StackPanel>
                                     </StackPanel>

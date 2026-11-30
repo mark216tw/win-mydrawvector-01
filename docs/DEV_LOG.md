@@ -4,6 +4,191 @@
 
 ---
 
+## 2026-11-30 - v1.12.0
+
+### 目標
+新增 SVG 與向量 PDF 匯出，讓作品可帶到其他向量軟體或列印流程使用。
+
+### 變更
+- `Directory.Packages.props`、`src/MyDrawVector.Core/MyDrawVector.Core.csproj`：加入 PDFsharp 6.2.4、SkiaSharp 3.119.2 與 `System.Security.Cryptography.Pkcs` 8.0.2。
+- `src/MyDrawVector.Core/Export/`：新增顏色解析、圖形幾何、文字排版、字型表取出、SVG 匯出與 PDF 匯出服務。
+- `src/MyDrawVector/MainWindow.xaml`、`src/MyDrawVector/MainWindow.xaml.cs`：檔案選單改為「匯出」子選單，新增 SVG／PDF 選檔、寫檔、狀態與錯誤處理。
+- `src/MyDrawVector/Strings/zh-Hant/Resources.resw`：新增匯出選單字串。
+- `tests/MyDrawVector.Core.Tests/ExportTests.cs`：涵蓋顏色、SVG 標記、透明背景、隱藏圖層、圖片內嵌與 PDF 字型嵌入。
+- 文件與版本同步更新為 1.12.0。
+
+### 問題與解法
+- 直接使用 SkiaSharp 輸出 PDF 時，微軟正黑體會以完整字型嵌入，簡單文件約 14 MB；改以 PDFsharp 輸出向量頁面，並用 SkiaSharp 取出系統字型表，PDFsharp 會建立字型子集，範例降至約 40 KB。
+- PDFsharp 6.5.0 在此環境會擲出 `PdfSharpLicenseException`；改用 6.2.4 可正常輸出。
+- PDFsharp 6.2.4 間接相依的 `System.Security.Cryptography.Pkcs` 8.0.1 有已知弱點警告；以直接相依 8.0.2 覆寫。
+- TTC 字型需轉成獨立 TrueType 才能交給 PDFsharp；以 SkiaSharp 讀取各表，重新組裝 SFNT 並重算 checksum 與 `head.checkSumAdjustment`。
+- PDFsharp 的 `XSolidBrush`、`XPen`、`XGraphicsPath` 不實作 `IDisposable`；移除對應的 `using` 以免編譯失敗。
+
+### 待辦
+- 尚未在實機以 Edge、Acrobat 與 Inkscape 完成 SVG／PDF 視覺驗收。
+- PDF 尚未支援複雜文字排版（多欄、文字沿路徑、直排）。
+- 透明背景 PDF 目前以白色頁面呈現。
+
+### 驗證
+- `dotnet test tests\MyDrawVector.Core.Tests\MyDrawVector.Core.Tests.csproj -c Debug`：68 個測試通過。
+- `dotnet build src\MyDrawVector\MyDrawVector.csproj -c Debug`：0 警告、0 錯誤。
+
+---
+
+## 2026-11-30 - v1.11.0
+
+### 目標
+關閉程式時不再詢問是否儲存，直接暫存草稿後關閉；下次一般啟動時自動載入草稿，指定開啟檔案則優先開啟指定檔案。
+
+### 變更
+- `src/MyDrawVector/Services/AutosaveService.cs`：`AutosaveInfo` 新增 `IsDirty`，`SaveAsync` 寫入目前未儲存狀態。
+- `src/MyDrawVector/MainWindow.xaml.cs`：關閉改為取消關閉事件、停止自動儲存、寫入最終草稿後再關閉；移除關閉儲存詢問與 `PromptCloseAsync`；加入 `SemaphoreSlim` 序列化自動草稿與關閉草稿；`OnWindowClosed` 不再刪除草稿。
+- `src/MyDrawVector/MainWindow.xaml.cs`：`TryRecoverAutosaveAsync` 改為無對話框的 `TryLoadDraftAsync`，一般啟動直接載入草稿並還原原始路徑與 `IsDirty`；`RootGrid_Loaded` 改為指定啟動檔案優先，失敗才退回草稿。
+- `src/MyDrawVector/MainWindow.xaml.cs`：成功開啟其他檔案時刪除舊草稿；`OpenPathAsync` 改為回傳是否成功。
+- `src/MyDrawVector/App.xaml.cs`：啟動檔案解析移到 `Activate()` 前，確保指定檔案優先於草稿。
+- `src/MyDrawVector/MainWindow.xaml.cs`：修正多選整組拖曳；點擊已選物件時直接移動全部選取，不再被多邊形編輯模式縮成單選；群組框內空白處也可開始整組拖曳。
+- `Directory.Build.props`、`src/MyDrawVector/app.manifest`：版本更新為 1.11.0。
+- `README.md`、`CHANGELOG.md`、`RELEASE_NOTES.md`、`docs/USER_GUIDE.md`、`docs/FEATURE_SPEC.md`、`docs/ARCHITECTURE.md`、`docs/DESIGN.md`：同步更新草稿關閉與自動載入說明。
+
+### 問題與解法
+- `AppWindow.Closing` 是同步事件，無法直接等待存檔；改為先 `Cancel`，完成非同步草稿儲存後再設定允許關閉並呼叫 `Close()`。
+- 自動儲存計時器可能與關閉存檔同時寫入同一個 `.tmp`；以 `SemaphoreSlim` 序列化兩個流程。
+- 啟動時若先載入草稿才收到指定檔案，會多載入一次；將啟動檔案解析提前到 `Activate()` 前，讓 `RootGrid_Loaded` 一開始就知道是否要開啟指定檔案。
+- 草稿的原始檔案若已不存在，載入後路徑設為未命名，避免下次儲存直接覆寫不存在的路徑。
+- 多選時點擊已選多邊形會進入 `EnterPolygonEditMode` 並把選取縮成單一物件，導致只移動一個圖形；在群組框內空白處點擊則會進入框選並清空選取。兩者都在 `CanvasHost_PointerPressed` 提前攔截並改用 `BeginMoveGesture`。
+
+### 待辦
+- 尚未實機驗證關閉時大量圖片草稿的寫入時間與 Windows 關機流程。
+- 尚未在電源中斷或強制終止行程時驗證草稿完整性。
+- 草稿仍存放於 `%LocalAppData%\MyDrawVector\Autosave`，尚未提供使用者自訂位置。
+
+### 驗證
+- `dotnet build MyDrawVector.slnx -c Debug`：0 警告、0 錯誤。
+- `dotnet test MyDrawVector.slnx -c Debug`：64 個測試通過。
+- `dotnet format MyDrawVector.slnx --verify-no-changes`：通過。
+
+---
+
+## 2026-11-30 - v1.10.0
+
+### 目標
+讓多選物件可以整組拖曳移動、縮放與旋轉，補齊多選時缺少的群組變形操作。
+
+### 變更
+- `src/MyDrawVector.Core/Geometry/ObjectTransform.cs`：新增 `RotateAround`、`ScaleAround` 與 `NormalizeAngle`，供單選／多選共用繞點旋轉與錨點縮放。
+- `src/MyDrawVector/MainWindow.xaml.cs`：多選外框新增 8 個縮放控制點與旋轉手柄、每個選取物件的淡色外框；新增群組手勢、群組縮放與繞群組中心旋轉；浮動工具列 90° 旋轉在多選時改為整組繞中心旋轉；更新多選提示文字。
+- `tests/MyDrawVector.Core.Tests/GroupTransformTests.cs`：新增繞點旋轉、角度正規化、錨點縮放與群組旋轉中心驗證。
+- `Directory.Build.props`、`src/MyDrawVector/app.manifest`：版本更新為 1.10.0。
+- `README.md`、`CHANGELOG.md`、`RELEASE_NOTES.md`、`docs/USER_GUIDE.md`、`docs/FEATURE_SPEC.md`、`docs/ARCHITECTURE.md`、`docs/DESIGN.md`：同步更新多選群組變形說明。
+
+### 問題與解法
+- 多選旋轉若逐物件繞自身中心旋轉，無法形成群組效果；改以群組外框中心為樞紐，對每個起始 `Transform` 套用繞點旋轉。
+- 多選縮放需同時處理中心與尺寸；以起始群組邊界決定固定錨點，再對每個物件套用 `ScaleAround`，未變動的軸保持比例 1。
+- `ObjectTransform` 不支援剪切，旋轉中的物件做非等比例群組縮放時只能近似處理，已在文件標註。
+
+### 待辦
+- 尚未實機驗證多選群組縮放／旋轉在不同 DPI、觸控筆與高對比下的手感。
+- 物件清單目前仍為單選，多選需在畫布上以 `Ctrl`／`Shift` 或框選完成。
+- 尚未支援群組縮放時的等比翻轉與剪切變形。
+
+### 驗證
+- `dotnet build MyDrawVector.slnx -c Debug`：0 警告、0 錯誤。
+- `dotnet test MyDrawVector.slnx -c Debug`：64 個測試通過。
+- `dotnet format MyDrawVector.slnx --verify-no-changes`：通過。
+
+---
+
+## 2026-11-30 - v1.9.1
+
+### 目標
+讓多邊形在畫布上單擊後預設進入頂點編輯模式，並確認拖曳與縮放時仍維持既有吸附行為。
+
+### 變更
+- `src/MyDrawVector/MainWindow.xaml.cs`：物件命中後，多邊形在選取工具下單擊即呼叫 `EnterPolygonEditMode`，並接著建立 `Move` 手勢，讓同一次拖曳可移動整個圖形；`Ctrl`／`Shift` 加選與非選取工具行為不變。
+- `src/MyDrawVector/MainWindow.Polygon.cs`：建立多邊形後的狀態提示改為「點擊即可編輯頂點」。
+- `src/MyDrawVector/MainWindow.xaml`、`Strings/zh-Hant/Resources.resw`：更新多邊形編輯提示，說明單擊進入編輯與拖曳／縮放維持吸附。
+- `Directory.Build.props`、`src/MyDrawVector/app.manifest`：版本更新為 1.9.1。
+- `README.md`、`CHANGELOG.md`、`RELEASE_NOTES.md`、`docs/USER_GUIDE.md`、`docs/FEATURE_SPEC.md`、`docs/ARCHITECTURE.md`、`docs/DESIGN.md`：同步更新單擊進入編輯與吸附說明。
+
+### 問題與解法
+- 單擊進入編輯後仍需能直接拖曳移動，因此在進入編輯後立即開始 `Move` 手勢；既有 `MoveSnapSession` 會建立邊線吸附，`ResizeSelection` 會套用格線吸附，因此不需另寫吸附流程。
+- 為避免加選與其他工具被強制切換，單擊進入編輯僅限選取工具，且保留 `Ctrl`／`Shift` 加選分支。
+
+### 待辦
+- 尚未實機驗證單擊進入編輯後的手感、雙擊頂點與高 DPI 下的操作體驗。
+- 目前僅畫布單擊會自動進入編輯；從物件清單選取多邊形仍維持只選取。
+
+### 驗證
+- `dotnet build MyDrawVector.slnx -c Debug`：0 警告、0 錯誤。
+- `dotnet test MyDrawVector.slnx -c Debug`：60 個測試通過。
+- `dotnet format MyDrawVector.slnx --verify-no-changes`：通過。
+
+---
+
+## 2026-11-30 - v1.9.0
+
+### 目標
+把多邊形的選取變形（縮放、旋轉、移動）與頂點編輯整合在同一模式，並新增邊線吸附：頂點可吸附到其他多邊形邊線並自動插點、建立共用點。
+
+### 變更
+- `src/MyDrawVector.Core/Geometry/EdgeSnapService.cs`（新增）：提供最近邊查詢、於邊線插入頂點、頂點與邊線焊接共用點，以及整體移動時的頂點對邊線平移吸附工作階段。
+- `src/MyDrawVector.Core/Geometry/VertexJointService.cs`：`JointTranslationSession` 新增 `AffectedPolygons`，供整體移動時排除會被共用點連動的圖形。
+- `src/MyDrawVector/MainWindow.xaml.cs`：抽出共用選取外框繪製；編輯頂點時顯示外框控制點與旋轉控制點；整體移動加入頂點對邊線吸附與預覽、游標形狀與手勢重設。
+- `src/MyDrawVector/MainWindow.Polygon.cs`：繪製與拖曳頂點加入邊線吸附（插點＋共用點）；編輯模式整合外框控制點、內部拖曳移動與懸停游標；新增吸附預覽。
+- `src/MyDrawVector/MainWindow.xaml`、`Strings/zh-Hant/Resources.resw`：更新多邊形編輯操作提示。
+- `tests/MyDrawVector.Core.Tests/EdgeSnapTests.cs`（新增）：涵蓋最近邊、容忍值與排除、旋轉圖形、插點不漂移、邊線焊接連動、整體移動吸附與排除。
+- `Directory.Build.props`、`src/MyDrawVector/app.manifest`：版本更新為 1.9.0。
+- `README.md`、`CHANGELOG.md`、`RELEASE_NOTES.md`、`docs/USER_GUIDE.md`、`docs/FEATURE_SPEC.md`、`docs/ARCHITECTURE.md`、`docs/DESIGN.md`：同步更新整合操作與邊線吸附說明。
+
+### 問題與解法
+- 編輯模式原本點擊外框旋轉控制點會落在圖形外而被判定為離開編輯；調整為先判斷外框控制點再處理邊線與外部點擊。
+- 繪製時若同一目標多邊形有多個邊線吸附點，直接使用原始 edge index 會因插點而位移；改以吸附世界座標重新尋找最近邊後再插入。
+- 頂點吸附與邊線插點混合時，插點可能移動既有頂點索引；改為先收集所有頂點共用點，再處理邊線插點。
+- 整體移動時若目標圖形與被移動圖形共用頂點，其邊線會部分移動；以 `AffectedPolygons` 排除，避免靜態邊線造成錯誤吸附。
+
+### 待辦
+- 尚未實機驗證高 DPI、觸控筆與曲線邊插點後的外觀。
+- 曲線邊插點後曲率可能略為改變（模型僅儲存頂點與平滑旗標）。
+
+### 驗證
+- `dotnet build MyDrawVector.slnx -c Debug`：0 警告、0 錯誤。
+- `dotnet test MyDrawVector.slnx -c Debug`：60 個測試通過。
+- `dotnet format MyDrawVector.slnx --verify-no-changes`：通過。
+
+---
+
+## 2026-11-30 - v1.8.0
+
+### 目標
+讓多個多邊形可以共用頂點：繪製或拖曳頂點時自動吸附其他圖形的頂點，拖曳共用點時連動所有相連圖形，方便建立幾何圖形畫。
+
+### 變更
+- `src/MyDrawVector.Core/Models/PolygonVertex.cs`：新增 `JointId`，`Clone()` 會一併複製。
+- `src/MyDrawVector.Core/Geometry/PolygonGeometry.cs`：`ApplyWorldVertices` 新增 `jointIds` 參數；未指定時依索引保留原 `JointId`，避免拖曳時遺失共用點資訊。
+- `src/MyDrawVector.Core/Geometry/VertexJointService.cs`：新增共用點服務，提供最近頂點查詢、成員收集、拖曳快照、Weld／Unweld、整塊平移夥伴同步、複製時 JointId 重新映射與 `JointTranslationSession`。
+- `src/MyDrawVector/MainWindow.Polygon.cs`：繪製多邊形時吸附既有頂點並在完成時建立共用點；頂點編輯改為快照式連動拖曳，支援拖曳中即時吸附／放開後連結；新增共用點樣式、吸附預覽與解除共用點事件。
+- `src/MyDrawVector/MainWindow.xaml`、`Strings/zh-Hant/Resources.resw`：屬性面板新增「解除共用點」按鈕並更新操作提示。
+- `src/MyDrawVector/MainWindow.xaml.cs`：整塊平移時同步相連圖形的共用頂點；縮放或旋轉圖形時自動解除共用點。
+- `src/MyDrawVector/ViewModels/EditorViewModel.cs`：對齊、再製與貼上時同步處理共用點；複製的圖形會重新產生 `JointId`，不與原圖形相連。
+- `tests/MyDrawVector.Core.Tests/VertexJointTests.cs`：新增共用點序列化、吸附、連動、Weld、Break、平移同步、複製映射等測試。
+- `Directory.Build.props`、`src/MyDrawVector/app.manifest`：版本更新為 1.8.0。
+
+### 問題與解法
+- `ApplyWorldVertices` 會重建頂點，原先只保留平滑旗標；加入 `JointId` 參數與依索引保留邏輯，避免每次拖曳都把共用點清掉。
+- 連續拖曳時若用累加位移更新夥伴圖形會累積浮點誤差；改用 `JointTranslationSession` 保存起始世界座標，每幀以絕對位移重算。
+- 共用點跨鎖定／隱藏圖形時可能造成無聲不同步；頂點拖曳開始前檢查所有成員，若不可編輯則阻止拖曳並提示。
+
+### 待辦
+- 尚未實機驗證高 DPI、觸控筆與跨圖層共用點的編輯體驗。
+- 目前僅多邊形支援共用頂點；矩形、橢圓等基本圖形尚未納入。
+
+### 驗證
+- `dotnet build MyDrawVector.slnx -c Debug`：0 警告、0 錯誤。
+- `dotnet test MyDrawVector.slnx -c Debug`：51 個測試通過。
+- `dotnet format MyDrawVector.slnx --verify-no-changes`：通過。
+
+---
+
 ## 2026-11-25 - v1.7.0
 
 ### 目標

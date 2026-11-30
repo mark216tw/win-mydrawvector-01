@@ -114,9 +114,20 @@ public partial class App : Application
         MainWindow window;
         try
         {
-            _logger.LogInformation("Creating main window");
+            _logger.LogInformation("Creating the main window");
             window = Services.GetRequiredService<MainWindow>();
             _window = window;
+
+            var startupFile = Environment.GetCommandLineArgs()
+                .Skip(1)
+                .FirstOrDefault(argument =>
+                    !argument.StartsWith('-') &&
+                    File.Exists(argument));
+            if (!string.IsNullOrWhiteSpace(startupFile))
+            {
+                _ = window.OpenFileFromStartupAsync(startupFile);
+            }
+
             window.Activate();
             _logger.LogInformation("Main window activated");
         }
@@ -124,16 +135,6 @@ public partial class App : Application
         {
             _logger.LogCritical(exception, "Unable to create or activate the main window");
             throw;
-        }
-
-        var startupFile = Environment.GetCommandLineArgs()
-            .Skip(1)
-            .FirstOrDefault(argument =>
-                !argument.StartsWith('-') &&
-                File.Exists(argument));
-        if (!string.IsNullOrWhiteSpace(startupFile))
-        {
-            _ = window.OpenFileFromStartupAsync(startupFile);
         }
     }
 

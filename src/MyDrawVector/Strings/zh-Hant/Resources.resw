@@ -10,7 +10,10 @@
   <data name="RecentFilesMenu.Text" xml:space="preserve"><value>最近開啟</value></data>
   <data name="SaveMenuItem.Text" xml:space="preserve"><value>儲存</value></data>
   <data name="SaveAsMenuItem.Text" xml:space="preserve"><value>另存</value></data>
-  <data name="ExportPngMenu.Text" xml:space="preserve"><value>匯出 PNG</value></data>
+  <data name="ExportMenu.Text" xml:space="preserve"><value>匯出</value></data>
+  <data name="ExportPngMenu.Text" xml:space="preserve"><value>PNG 圖片</value></data>
+  <data name="ExportSvgMenuItem.Text" xml:space="preserve"><value>SVG 向量圖</value></data>
+  <data name="ExportPdfMenuItem.Text" xml:space="preserve"><value>PDF 文件</value></data>
   <data name="EditMenu.Title" xml:space="preserve"><value>編輯</value></data>
   <data name="UndoMenuItem.Text" xml:space="preserve"><value>復原</value></data>
   <data name="RedoMenuItem.Text" xml:space="preserve"><value>重做</value></data>
@@ -71,8 +74,9 @@
   <data name="EditVerticesToggle.Content" xml:space="preserve"><value>編輯頂點</value></data>
   <data name="ConvertAllStraightButton.Content" xml:space="preserve"><value>全部轉直線</value></data>
   <data name="ConvertAllCurvedButton.Content" xml:space="preserve"><value>全部轉曲線</value></data>
+  <data name="UnweldVertexButton.Content" xml:space="preserve"><value>解除共用點</value></data>
   <data name="PolygonSmoothnessLabel.Text" xml:space="preserve"><value>曲線平滑度</value></data>
-  <data name="PolygonEditHint.Text" xml:space="preserve"><value>雙擊圖形進入編輯：拖曳頂點塑形、點擊邊線加點、雙擊頂點切換尖角／平滑、右鍵或 Delete 刪點。</value></data>
+  <data name="PolygonEditHint.Text" xml:space="preserve"><value>點擊多邊形即進入編輯：拖曳頂點塑形、拖曳外框控制點縮放／旋轉、圖形內部拖曳移動、點擊邊線加點、雙擊頂點切換尖角／平滑、右鍵或 Delete 刪點。拖曳與縮放維持吸附，頂點與邊線會自動吸附其他多邊形並建立共用點；按住 Alt 可暫時忽略吸附。</value></data>
   <data name="PreferencesThemeHeader" xml:space="preserve"><value>顯示模式</value></data>
   <data name="ThemeSystem" xml:space="preserve"><value>跟隨系統</value></data>
   <data name="ThemeLight" xml:space="preserve"><value>淺色</value></data>

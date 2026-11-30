@@ -23,6 +23,8 @@ namespace MyDrawVector;
 public sealed partial class MainWindow
 {
     private const double PolygonStartSnapRadius = 12;
+    private const double PolygonVertexSnapRadius = 12;
+    private const double PolygonEdgeSnapRadius = 10;
     private const double PolygonVertexHitRadius = 10;
     private const double PolygonEdgeHitRadius = 8;
     private const double PolygonDuplicateClickDistance = 5;
@@ -31,15 +33,21 @@ public sealed partial class MainWindow
     private bool _isDrawingPolygon;
     private bool _isDrawingCurvedPolygon;
     private readonly List<PointD> _polygonDraftPoints = [];
+    private readonly List<VertexSnapTarget?> _polygonDraftSnapTargets = [];
+    private readonly List<EdgeSnapTarget?> _polygonDraftEdgeSnapTargets = [];
     private PointD _polygonDraftCursorWorld;
+    private VertexSnapTarget? _polygonDraftCursorSnap;
+    private EdgeSnapTarget? _polygonDraftCursorEdgeSnap;
     private bool _polygonSnapToStart;
 
     private PolygonObject? _editingPolygon;
     private int _selectedVertexIndex = -1;
     private int _hoveredVertexIndex = -1;
     private (int EdgeIndex, PointD WorldPoint)? _hoveredEdgeHit;
-    private List<PointD> _editingVertexWorldPoints = [];
-    private List<bool> _editingVertexSmoothFlags = [];
+    private List<VertexRef> _jointDragMembers = [];
+    private List<JointEditSnapshot> _jointDragSnapshots = [];
+    private VertexSnapTarget? _pendingJointWeldTarget;
+    private EdgeSnapTarget? _pendingEdgeSnapTarget;
     private bool _suppressNextPolygonDoubleTap;
 
     private static bool IsPolygonTool(EditorTool tool)
@@ -136,7 +144,7 @@ public sealed partial class MainWindow
 
     // ---------------------------------------------------------------- drawing mode
 
-    private PointD ComputePolygonDraftPoint(PointD worldPoint, bool constrainAngle)
+    private PointD ApplyDraftAngleConstraint(PointD worldPoint, bool constrainAngle)
     {
         var target = worldPoint;
         if (constrainAngle && _polygonDraftPoints.Count > 0)
@@ -155,7 +163,41 @@ public sealed partial class MainWindow
             }
         }
 
-        if (_settings.Current.SnapToGrid)
+        return target;
+    }
+
+    private PointD ResolvePolygonDraftPoint(
+        PointD worldPoint,
+        bool constrainAngle,
+        out VertexSnapTarget? snapTarget,
+        out EdgeSnapTarget? edgeSnapTarget)
+    {
+        var target = ApplyDraftAngleConstraint(worldPoint, constrainAngle);
+        snapTarget = null;
+        edgeSnapTarget = null;
+
+        if (!IsKeyDown(VirtualKey.Menu))
+        {
+            var tolerance = PolygonVertexSnapRadius / Math.Max(0.0001, _zoom);
+            var nearest = VertexJointService.FindNearestVertex(_viewModel.Document, target, tolerance);
+            if (nearest is not null)
+            {
+                snapTarget = nearest;
+                return nearest.Value.WorldPoint;
+            }
+
+            var edge = EdgeSnapService.FindNearestEdge(
+                _viewModel.Document,
+                target,
+                PolygonEdgeSnapRadius / Math.Max(0.0001, _zoom));
+            if (edge is not null)
+            {
+                edgeSnapTarget = edge;
+                return edge.Value.WorldPoint;
+            }
+        }
+
+        if (IsSnappingEnabled)
         {
             target = new PointD(
                 GridSnap.Snap(target.X, GridSize, SnapThreshold),
@@ -190,9 +232,19 @@ public sealed partial class MainWindow
             _isDrawingPolygon = true;
             _isDrawingCurvedPolygon = _tool == EditorTool.CurvedPolygon;
             _polygonDraftPoints.Clear();
-            var firstPoint = ComputePolygonDraftPoint(worldPoint, constrainAngle: false);
+            _polygonDraftSnapTargets.Clear();
+            _polygonDraftEdgeSnapTargets.Clear();
+            var firstPoint = ResolvePolygonDraftPoint(
+                worldPoint,
+                constrainAngle: false,
+                out var firstSnap,
+                out var firstEdgeSnap);
             _polygonDraftPoints.Add(firstPoint);
+            _polygonDraftSnapTargets.Add(firstSnap);
+            _polygonDraftEdgeSnapTargets.Add(firstEdgeSnap);
             _polygonDraftCursorWorld = firstPoint;
+            _polygonDraftCursorSnap = firstSnap;
+            _polygonDraftCursorEdgeSnap = firstEdgeSnap;
             _polygonSnapToStart = false;
             _viewModel.SetStatus("點擊新增頂點，點起點／雙擊／Enter 完成封閉，右鍵／Backspace 退回，Esc 取消");
             RenderOverlay();
@@ -214,9 +266,13 @@ public sealed partial class MainWindow
             }
         }
 
-        var nextPoint = ComputePolygonDraftPoint(worldPoint, isShift);
+        var nextPoint = ResolvePolygonDraftPoint(worldPoint, isShift, out var nextSnap, out var nextEdgeSnap);
         _polygonDraftPoints.Add(nextPoint);
+        _polygonDraftSnapTargets.Add(nextSnap);
+        _polygonDraftEdgeSnapTargets.Add(nextEdgeSnap);
         _polygonDraftCursorWorld = nextPoint;
+        _polygonDraftCursorSnap = nextSnap;
+        _polygonDraftCursorEdgeSnap = nextEdgeSnap;
         _polygonSnapToStart = false;
         RenderOverlay();
     }
@@ -224,9 +280,23 @@ public sealed partial class MainWindow
     private void UpdatePolygonDraftCursor(Point screenPoint, PointD worldPoint)
     {
         _polygonSnapToStart = IsNearDraftStart(screenPoint);
-        _polygonDraftCursorWorld = _polygonSnapToStart
-            ? _polygonDraftPoints[0]
-            : ComputePolygonDraftPoint(worldPoint, IsKeyDown(VirtualKey.Shift));
+        if (_polygonSnapToStart)
+        {
+            _polygonDraftCursorWorld = _polygonDraftPoints[0];
+            _polygonDraftCursorSnap = null;
+            _polygonDraftCursorEdgeSnap = null;
+        }
+        else
+        {
+            _polygonDraftCursorWorld = ResolvePolygonDraftPoint(
+                worldPoint,
+                IsKeyDown(VirtualKey.Shift),
+                out var cursorSnap,
+                out var cursorEdgeSnap);
+            _polygonDraftCursorSnap = cursorSnap;
+            _polygonDraftCursorEdgeSnap = cursorEdgeSnap;
+        }
+
         RenderOverlay();
     }
 
@@ -244,6 +314,16 @@ public sealed partial class MainWindow
         }
 
         _polygonDraftPoints.RemoveAt(_polygonDraftPoints.Count - 1);
+        if (_polygonDraftSnapTargets.Count > _polygonDraftPoints.Count)
+        {
+            _polygonDraftSnapTargets.RemoveAt(_polygonDraftSnapTargets.Count - 1);
+        }
+
+        if (_polygonDraftEdgeSnapTargets.Count > _polygonDraftPoints.Count)
+        {
+            _polygonDraftEdgeSnapTargets.RemoveAt(_polygonDraftEdgeSnapTargets.Count - 1);
+        }
+
         _polygonSnapToStart = false;
         RenderOverlay();
     }
@@ -276,15 +356,74 @@ public sealed partial class MainWindow
             Smoothness = 0.5,
         };
 
-        PolygonGeometry.ApplyWorldVertices(polygon, _polygonDraftPoints, smoothFlags);
+        _viewModel.PushUndo();
+        var jointIds = BuildDraftJointIds();
+        PolygonGeometry.ApplyWorldVertices(polygon, _polygonDraftPoints, smoothFlags, jointIds);
 
         _isDrawingPolygon = false;
         _polygonDraftPoints.Clear();
+        _polygonDraftSnapTargets.Clear();
+        _polygonDraftEdgeSnapTargets.Clear();
+        _polygonDraftCursorSnap = null;
+        _polygonDraftCursorEdgeSnap = null;
         _polygonSnapToStart = false;
 
         _viewModel.AddObject(polygon);
         SetTool(EditorTool.Select);
-        _viewModel.SetStatus(isCurved ? "已建立曲線多邊形，雙擊可編輯頂點" : "已建立直線多邊形，雙擊可編輯頂點");
+        _viewModel.SetStatus(isCurved
+            ? "已建立曲線多邊形，點擊即可編輯頂點；靠近其他頂點或邊線會自動吸附"
+            : "已建立直線多邊形，點擊即可編輯頂點；靠近其他頂點或邊線會自動吸附");
+    }
+
+    private List<string?> BuildDraftJointIds()
+    {
+        var jointIds = Enumerable.Repeat<string?>(null, _polygonDraftPoints.Count).ToList();
+
+        // Capture existing vertex joints first so later edge insertions cannot shift their indices.
+        for (var i = 0; i < _polygonDraftPoints.Count; i++)
+        {
+            var target = i < _polygonDraftSnapTargets.Count ? _polygonDraftSnapTargets[i] : null;
+            if (target is null ||
+                target.Value.VertexIndex < 0 ||
+                target.Value.VertexIndex >= target.Value.Polygon.Vertices.Count)
+            {
+                continue;
+            }
+
+            var vertex = target.Value.Polygon.Vertices[target.Value.VertexIndex];
+            if (string.IsNullOrEmpty(vertex.JointId))
+            {
+                vertex.JointId = Guid.NewGuid().ToString("N");
+            }
+
+            jointIds[i] = vertex.JointId;
+        }
+
+        for (var i = 0; i < _polygonDraftPoints.Count; i++)
+        {
+            if (jointIds[i] is not null)
+            {
+                continue;
+            }
+
+            var edgeTarget = i < _polygonDraftEdgeSnapTargets.Count ? _polygonDraftEdgeSnapTargets[i] : null;
+            if (edgeTarget is null)
+            {
+                continue;
+            }
+
+            var jointId = Guid.NewGuid().ToString("N");
+            var index = EdgeSnapService.InsertVertexOnEdge(
+                edgeTarget.Value.Polygon,
+                edgeTarget.Value.WorldPoint,
+                jointId);
+            if (index >= 0)
+            {
+                jointIds[i] = jointId;
+            }
+        }
+
+        return jointIds;
     }
 
     private void CancelPolygonDraft()
@@ -296,6 +435,10 @@ public sealed partial class MainWindow
 
         _isDrawingPolygon = false;
         _polygonDraftPoints.Clear();
+        _polygonDraftSnapTargets.Clear();
+        _polygonDraftEdgeSnapTargets.Clear();
+        _polygonDraftCursorSnap = null;
+        _polygonDraftCursorEdgeSnap = null;
         _polygonSnapToStart = false;
         RenderOverlay();
     }
@@ -367,6 +510,9 @@ public sealed partial class MainWindow
         {
             var sp = WorldToScreen(_polygonDraftPoints[i]);
             var isStart = i == 0;
+            var isVertexSnap = i < _polygonDraftSnapTargets.Count && _polygonDraftSnapTargets[i] is not null;
+            var isEdgeSnap = i < _polygonDraftEdgeSnapTargets.Count && _polygonDraftEdgeSnapTargets[i] is not null;
+            var isJoint = isVertexSnap || isEdgeSnap;
             if (isStart && _polygonSnapToStart)
             {
                 var snapRing = new Ellipse
@@ -383,7 +529,33 @@ public sealed partial class MainWindow
                 OverlayCanvas.Children.Add(snapRing);
             }
 
-            AddVertexHandleVisual(sp, _isDrawingCurvedPolygon, isSelected: isStart, isHovered: isStart && _polygonSnapToStart);
+            AddVertexHandleVisual(
+                sp,
+                _isDrawingCurvedPolygon,
+                isSelected: isStart,
+                isHovered: isStart && _polygonSnapToStart,
+                isJoint: isJoint);
+        }
+
+        if (_polygonDraftCursorSnap is not null && !_polygonSnapToStart)
+        {
+            var snapScreen = WorldToScreen(_polygonDraftCursorWorld);
+            var snapRing = new Ellipse
+            {
+                Width = 22,
+                Height = 22,
+                Fill = new SolidColorBrush(Color.FromArgb(48, 30, 144, 255)),
+                Stroke = accentBrush,
+                StrokeThickness = 2,
+                IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(snapRing, snapScreen.X - 11);
+            Canvas.SetTop(snapRing, snapScreen.Y - 11);
+            OverlayCanvas.Children.Add(snapRing);
+        }
+        else if (_polygonDraftCursorEdgeSnap is not null && !_polygonSnapToStart)
+        {
+            RenderEdgeSnapMarker(_polygonDraftCursorEdgeSnap.Value.WorldPoint);
         }
     }
 
@@ -412,8 +584,10 @@ public sealed partial class MainWindow
         _selectedVertexIndex = -1;
         _hoveredVertexIndex = -1;
         _hoveredEdgeHit = null;
+        _hoveredHandleIndex = -1;
+        _pendingEdgeSnapTarget = null;
         SyncEditVerticesToggle();
-        _viewModel.SetStatus("頂點編輯模式：拖曳頂點、點擊邊線加點、雙擊頂點切換尖角／平滑、右鍵或 Delete 刪點，Esc 完成");
+        _viewModel.SetStatus("頂點編輯模式：拖曳頂點或外框控制點可縮放／旋轉、圖形內部拖曳可移動；點擊邊線加點、雙擊切換尖角／平滑、右鍵或 Delete 刪點，按住 Alt 忽略吸附，Esc 完成");
         RenderOverlay();
     }
 
@@ -428,8 +602,11 @@ public sealed partial class MainWindow
         _selectedVertexIndex = -1;
         _hoveredVertexIndex = -1;
         _hoveredEdgeHit = null;
-        _editingVertexWorldPoints.Clear();
-        _editingVertexSmoothFlags.Clear();
+        _hoveredHandleIndex = -1;
+        _jointDragMembers = [];
+        _jointDragSnapshots = [];
+        _pendingJointWeldTarget = null;
+        _pendingEdgeSnapTarget = null;
         SyncEditVerticesToggle();
         RenderOverlay();
         UpdateCursor();
@@ -448,6 +625,8 @@ public sealed partial class MainWindow
             _selectedVertexIndex = -1;
             _hoveredVertexIndex = -1;
             _hoveredEdgeHit = null;
+            _hoveredHandleIndex = -1;
+            _pendingEdgeSnapTarget = null;
             SyncEditVerticesToggle();
             return;
         }
@@ -543,11 +722,26 @@ public sealed partial class MainWindow
         }
 
         var polygon = _editingPolygon;
+        var world = ScreenToWorld(screenPoint);
         var vertexIndex = HitTestPolygonVertex(polygon, screenPoint);
         if (vertexIndex >= 0)
         {
             _selectedVertexIndex = vertexIndex;
             BeginPolygonVertexDrag(polygon, vertexIndex, pointer);
+            RenderOverlay();
+            return true;
+        }
+
+        var handle = HitTestHandle(polygon, screenPoint);
+        if (handle >= 0)
+        {
+            _selectedVertexIndex = -1;
+            _hoveredVertexIndex = -1;
+            _hoveredEdgeHit = null;
+            _pendingEdgeSnapTarget = null;
+            _hoveredHandleIndex = handle;
+            BeginTransformGesture(handle, screenPoint, world);
+            CanvasHost.CapturePointer(pointer);
             RenderOverlay();
             return true;
         }
@@ -558,6 +752,7 @@ public sealed partial class MainWindow
             var insertIndex = edgeHit.Value.EdgeIndex + 1;
             var worldPoints = PolygonGeometry.GetWorldVertices(polygon);
             var smoothFlags = polygon.Vertices.Select(v => v.IsSmooth).ToList();
+            var jointIds = polygon.Vertices.Select(v => v.JointId).ToList();
             var segStartSmooth = smoothFlags[edgeHit.Value.EdgeIndex];
             var segEndSmooth = smoothFlags[(edgeHit.Value.EdgeIndex + 1) % smoothFlags.Count];
             var newIsSmooth = segStartSmooth || segEndSmooth;
@@ -567,14 +762,18 @@ public sealed partial class MainWindow
 
             worldPoints.Insert(insertIndex, edgeHit.Value.WorldPoint);
             smoothFlags.Insert(insertIndex, newIsSmooth);
-            PolygonGeometry.ApplyWorldVertices(polygon, worldPoints, smoothFlags);
+            jointIds.Insert(insertIndex, null);
+            PolygonGeometry.ApplyWorldVertices(polygon, worldPoints, smoothFlags, jointIds);
             UpdatePolygonVisualImmediate(polygon);
 
             _selectedVertexIndex = insertIndex;
             _hoveredVertexIndex = insertIndex;
             _hoveredEdgeHit = null;
-            _editingVertexWorldPoints = worldPoints;
-            _editingVertexSmoothFlags = smoothFlags;
+            _hoveredHandleIndex = -1;
+            _jointDragMembers = [new VertexRef(polygon, insertIndex)];
+            _jointDragSnapshots = VertexJointService.CreateSnapshots(_jointDragMembers);
+            _pendingJointWeldTarget = null;
+            _pendingEdgeSnapTarget = null;
             _dragMode = DragMode.PolygonVertex;
             _suppressNextPolygonDoubleTap = true;
             CanvasHost.CapturePointer(pointer);
@@ -582,10 +781,14 @@ public sealed partial class MainWindow
             return true;
         }
 
-        var world = ScreenToWorld(screenPoint);
         if (polygon.HitTest(world))
         {
             _selectedVertexIndex = -1;
+            _hoveredVertexIndex = -1;
+            _hoveredEdgeHit = null;
+            _hoveredHandleIndex = -1;
+            BeginMoveGesture(screenPoint, world);
+            CanvasHost.CapturePointer(pointer);
             RenderOverlay();
             return true;
         }
@@ -598,44 +801,146 @@ public sealed partial class MainWindow
     {
         _gestureBeforeJson = DocumentSerializer.SerializeCompact(_viewModel.Document);
         _gestureChanged = false;
-        _editingVertexWorldPoints = PolygonGeometry.GetWorldVertices(polygon);
-        _editingVertexSmoothFlags = polygon.Vertices.Select(v => v.IsSmooth).ToList();
         _selectedVertexIndex = vertexIndex;
         _hoveredEdgeHit = null;
+        _hoveredHandleIndex = -1;
+        _pendingEdgeSnapTarget = null;
+        var members = VertexJointService.CollectJointMembers(_viewModel.Document, polygon, vertexIndex);
+        if (members.Any(member => !VertexJointService.IsEditable(_viewModel.Document, member.Polygon)))
+        {
+            _jointDragMembers = [];
+            _jointDragSnapshots = [];
+            _pendingJointWeldTarget = null;
+            _pendingEdgeSnapTarget = null;
+            _gestureBeforeJson = null;
+            _viewModel.SetStatus("共用點包含鎖定或隱藏的圖形，請先解鎖或顯示後再編輯");
+            return;
+        }
+
+        _jointDragMembers = members;
+        _jointDragSnapshots = VertexJointService.CreateSnapshots(_jointDragMembers);
+        _pendingJointWeldTarget = null;
+        _pendingEdgeSnapTarget = null;
         _dragMode = DragMode.PolygonVertex;
         CanvasHost.CapturePointer(pointer);
     }
 
     private void DragPolygonVertex(PointD worldPoint)
     {
-        if (_editingPolygon is null || _selectedVertexIndex < 0 || _selectedVertexIndex >= _editingVertexWorldPoints.Count)
+        if (_editingPolygon is null || _selectedVertexIndex < 0 || _jointDragSnapshots.Count == 0)
+        {
+            return;
+        }
+
+        var editingSnapshot = _jointDragSnapshots.FirstOrDefault(
+            snapshot => ReferenceEquals(snapshot.Polygon, _editingPolygon));
+        if (editingSnapshot is null ||
+            _selectedVertexIndex < 0 ||
+            _selectedVertexIndex >= editingSnapshot.WorldPoints.Count)
         {
             return;
         }
 
         var target = worldPoint;
-        if (_settings.Current.SnapToGrid)
+        VertexSnapTarget? weldTarget = null;
+        EdgeSnapTarget? edgeTarget = null;
+
+        if (!IsKeyDown(VirtualKey.Menu))
+        {
+            var excluded = new HashSet<VertexRef>(_jointDragMembers);
+            var tolerance = PolygonVertexSnapRadius / Math.Max(0.0001, _zoom);
+            var nearest = VertexJointService.FindNearestVertex(
+                _viewModel.Document,
+                target,
+                tolerance,
+                excluded);
+            if (nearest is not null)
+            {
+                weldTarget = nearest;
+                target = nearest.Value.WorldPoint;
+            }
+            else
+            {
+                var excludedPolygons = new HashSet<PolygonObject>(
+                    _jointDragMembers.Select(member => member.Polygon),
+                    ReferenceEqualityComparer.Instance);
+                var edge = EdgeSnapService.FindNearestEdge(
+                    _viewModel.Document,
+                    target,
+                    PolygonEdgeSnapRadius / Math.Max(0.0001, _zoom),
+                    excludedPolygons);
+                if (edge is not null)
+                {
+                    edgeTarget = edge;
+                    target = edge.Value.WorldPoint;
+                }
+            }
+        }
+
+        if (weldTarget is null && edgeTarget is null && IsSnappingEnabled)
         {
             target = new PointD(
                 GridSnap.Snap(target.X, GridSize, SnapThreshold),
                 GridSnap.Snap(target.Y, GridSize, SnapThreshold));
         }
 
-        var prev = _editingVertexWorldPoints[_selectedVertexIndex];
-        if (Math.Abs(target.X - prev.X) < 1e-4 && Math.Abs(target.Y - prev.Y) < 1e-4)
+        var previous = editingSnapshot.WorldPoints[_selectedVertexIndex];
+        if (Math.Abs(target.X - previous.X) < 1e-4 && Math.Abs(target.Y - previous.Y) < 1e-4)
         {
+            _pendingJointWeldTarget = weldTarget;
+            _pendingEdgeSnapTarget = edgeTarget;
+            if (weldTarget is not null || edgeTarget is not null)
+            {
+                RenderOverlay();
+            }
+
             return;
         }
 
-        _editingVertexWorldPoints[_selectedVertexIndex] = target;
-        PolygonGeometry.ApplyWorldVertices(_editingPolygon, _editingVertexWorldPoints, _editingVertexSmoothFlags);
+        VertexJointService.MoveMembers(_jointDragSnapshots, target);
+        _pendingJointWeldTarget = weldTarget;
+        _pendingEdgeSnapTarget = edgeTarget;
         _gestureChanged = true;
-        UpdatePolygonVisualImmediate(_editingPolygon);
+        foreach (var snapshot in _jointDragSnapshots)
+        {
+            UpdatePolygonVisualImmediate(snapshot.Polygon);
+        }
+
         RenderOverlay();
     }
 
     private void FinishPolygonVertexDrag()
     {
+        if (_editingPolygon is not null && _pendingJointWeldTarget is not null)
+        {
+            var welded = VertexJointService.Weld(
+                _viewModel.Document,
+                new VertexRef(_editingPolygon, _selectedVertexIndex),
+                new VertexRef(
+                    _pendingJointWeldTarget.Value.Polygon,
+                    _pendingJointWeldTarget.Value.VertexIndex),
+                _pendingJointWeldTarget.Value.WorldPoint);
+            if (!string.IsNullOrEmpty(welded))
+            {
+                _gestureChanged = true;
+                RenderAll();
+            }
+        }
+        else if (_editingPolygon is not null && _pendingEdgeSnapTarget is not null)
+        {
+            var edgeTarget = _pendingEdgeSnapTarget.Value;
+            if (EdgeSnapService.WeldVertexToEdge(
+                _viewModel.Document,
+                _editingPolygon,
+                _selectedVertexIndex,
+                edgeTarget) is not null)
+            {
+                _gestureChanged = true;
+                _viewModel.SetStatus("已將頂點吸附到邊線並建立共用點");
+                RenderAll();
+            }
+        }
+
         if (_gestureChanged && _gestureBeforeJson is not null)
         {
             _viewModel.History.Push(_gestureBeforeJson);
@@ -644,8 +949,10 @@ public sealed partial class MainWindow
 
         _gestureBeforeJson = null;
         _gestureChanged = false;
-        _editingVertexWorldPoints.Clear();
-        _editingVertexSmoothFlags.Clear();
+        _jointDragMembers = [];
+        _jointDragSnapshots = [];
+        _pendingJointWeldTarget = null;
+        _pendingEdgeSnapTarget = null;
     }
 
     private void UpdatePolygonEditHover(Point screenPoint)
@@ -657,23 +964,32 @@ public sealed partial class MainWindow
 
         var prevVertex = _hoveredVertexIndex;
         var prevEdge = _hoveredEdgeHit;
+        var prevHandle = _hoveredHandleIndex;
 
         _hoveredVertexIndex = HitTestPolygonVertex(_editingPolygon, screenPoint);
-        _hoveredEdgeHit = _hoveredVertexIndex >= 0
-            ? null
-            : HitTestPolygonEdge(_editingPolygon, screenPoint);
-
         if (_hoveredVertexIndex >= 0)
         {
+            _hoveredEdgeHit = null;
+            _hoveredHandleIndex = -1;
             CanvasHost.SetCursor(InputSystemCursorShape.Hand);
-        }
-        else if (_hoveredEdgeHit is not null)
-        {
-            CanvasHost.SetCursor(InputSystemCursorShape.Cross);
         }
         else
         {
-            CanvasHost.SetCursor(InputSystemCursorShape.Arrow);
+            var handle = HitTestHandle(_editingPolygon, screenPoint);
+            if (handle >= 0)
+            {
+                _hoveredEdgeHit = null;
+                _hoveredHandleIndex = handle;
+                CanvasHost.SetCursor(GetHandleCursor(handle));
+            }
+            else
+            {
+                _hoveredHandleIndex = -1;
+                _hoveredEdgeHit = HitTestPolygonEdge(_editingPolygon, screenPoint);
+                CanvasHost.SetCursor(_hoveredEdgeHit is not null
+                    ? InputSystemCursorShape.Cross
+                    : InputSystemCursorShape.Arrow);
+            }
         }
 
         var edgeChanged = (prevEdge is null) != (_hoveredEdgeHit is null)
@@ -682,7 +998,7 @@ public sealed partial class MainWindow
                  double.Hypot(prevEdge.Value.WorldPoint.X - _hoveredEdgeHit.Value.WorldPoint.X,
                      prevEdge.Value.WorldPoint.Y - _hoveredEdgeHit.Value.WorldPoint.Y) > 0.5));
 
-        if (prevVertex != _hoveredVertexIndex || edgeChanged)
+        if (prevVertex != _hoveredVertexIndex || prevHandle != _hoveredHandleIndex || edgeChanged)
         {
             RenderOverlay();
         }
@@ -718,9 +1034,11 @@ public sealed partial class MainWindow
         _viewModel.PushUndo();
         var worldPoints = PolygonGeometry.GetWorldVertices(polygon);
         var smoothFlags = polygon.Vertices.Select(v => v.IsSmooth).ToList();
+        var jointIds = polygon.Vertices.Select(v => v.JointId).ToList();
         worldPoints.RemoveAt(vertexIndex);
         smoothFlags.RemoveAt(vertexIndex);
-        PolygonGeometry.ApplyWorldVertices(polygon, worldPoints, smoothFlags);
+        jointIds.RemoveAt(vertexIndex);
+        PolygonGeometry.ApplyWorldVertices(polygon, worldPoints, smoothFlags, jointIds);
         _selectedVertexIndex = Math.Min(vertexIndex, polygon.Vertices.Count - 1);
         _hoveredVertexIndex = -1;
         _hoveredEdgeHit = null;
@@ -760,6 +1078,7 @@ public sealed partial class MainWindow
     private void RenderPolygonEditOverlay(PolygonObject polygon)
     {
         HideSelectionActions();
+        RenderSelectionTransformOverlay(polygon);
         var accentBrush = new SolidColorBrush(Colors.DodgerBlue);
 
         // Draw screen-space contour guide
@@ -820,7 +1139,7 @@ public sealed partial class MainWindow
             OverlayCanvas.Children.Add(insertPreview);
         }
 
-        // Draw vertex handles (square = sharp corner, circle = smooth curve)
+        // Draw vertex handles (square = sharp corner, circle = smooth curve, orange dot = shared joint)
         var worldVertices = PolygonGeometry.GetWorldVertices(polygon);
         for (var i = 0; i < worldVertices.Count; i++)
         {
@@ -828,21 +1147,39 @@ public sealed partial class MainWindow
             var isSmooth = polygon.Vertices[i].IsSmooth;
             var isSelected = i == _selectedVertexIndex;
             var isHovered = i == _hoveredVertexIndex;
-            AddVertexHandleVisual(sp, isSmooth, isSelected, isHovered);
+            var isJoint = !string.IsNullOrEmpty(polygon.Vertices[i].JointId);
+            AddVertexHandleVisual(sp, isSmooth, isSelected, isHovered, isJoint);
         }
+
+        if (_pendingEdgeSnapTarget is not null)
+        {
+            RenderEdgeSnapMarker(_pendingEdgeSnapTarget.Value.WorldPoint);
+        }
+
+        RenderMoveEdgeSnapPreview();
     }
 
-    private void AddVertexHandleVisual(Point screenPoint, bool isSmooth, bool isSelected, bool isHovered)
+    private void AddVertexHandleVisual(
+        Point screenPoint,
+        bool isSmooth,
+        bool isSelected,
+        bool isHovered,
+        bool isJoint = false)
     {
         var size = isSelected || isHovered ? 12.0 : 10.0;
         var half = size / 2.0;
         var accent = new SolidColorBrush(Colors.DodgerBlue);
+        var jointBrush = new SolidColorBrush(Color.FromArgb(255, 240, 128, 0));
         var fill = isSelected
             ? accent
             : isHovered
                 ? new SolidColorBrush(Color.FromArgb(255, 219, 234, 254))
                 : new SolidColorBrush(Colors.White);
-        var stroke = isSelected ? new SolidColorBrush(Colors.White) : accent;
+        var stroke = isSelected
+            ? new SolidColorBrush(Colors.White)
+            : isJoint
+                ? jointBrush
+                : accent;
 
         Shape handle = isSmooth
             ? new Ellipse
@@ -867,6 +1204,20 @@ public sealed partial class MainWindow
         Canvas.SetLeft(handle, screenPoint.X - half);
         Canvas.SetTop(handle, screenPoint.Y - half);
         OverlayCanvas.Children.Add(handle);
+
+        if (isJoint)
+        {
+            var dot = new Ellipse
+            {
+                Width = 4,
+                Height = 4,
+                Fill = jointBrush,
+                IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(dot, screenPoint.X - 2);
+            Canvas.SetTop(dot, screenPoint.Y - 2);
+            OverlayCanvas.Children.Add(dot);
+        }
     }
 
     // ---------------------------------------------------------------- inspector events
@@ -896,6 +1247,29 @@ public sealed partial class MainWindow
     private void ConvertAllCurved_Click(object sender, RoutedEventArgs e)
     {
         ConvertPolygonVertices(smooth: true);
+    }
+
+    private void UnweldVertex_Click(object sender, RoutedEventArgs e)
+    {
+        if (_editingPolygon is null ||
+            _selectedVertexIndex < 0 ||
+            _selectedVertexIndex >= _editingPolygon.Vertices.Count)
+        {
+            _viewModel.SetStatus("請先進入頂點編輯模式並選取頂點");
+            return;
+        }
+
+        if (_editingPolygon.Vertices[_selectedVertexIndex].JointId is null)
+        {
+            _viewModel.SetStatus("此頂點沒有共用點");
+            return;
+        }
+
+        _viewModel.PushUndo();
+        VertexJointService.Unweld(_editingPolygon, _selectedVertexIndex);
+        _viewModel.MarkDirty();
+        _viewModel.SetStatus("已解除共用點");
+        RenderOverlay();
     }
 
     private void PolygonSmoothnessSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
