@@ -46,6 +46,7 @@ public sealed partial class MainWindow
     private (int EdgeIndex, PointD WorldPoint)? _hoveredEdgeHit;
     private List<VertexRef> _jointDragMembers = [];
     private List<JointEditSnapshot> _jointDragSnapshots = [];
+    private bool _detachJointsForVertexDrag;
     private VertexSnapTarget? _pendingJointWeldTarget;
     private EdgeSnapTarget? _pendingEdgeSnapTarget;
     private bool _suppressNextPolygonDoubleTap;
@@ -605,6 +606,7 @@ public sealed partial class MainWindow
         _hoveredHandleIndex = -1;
         _jointDragMembers = [];
         _jointDragSnapshots = [];
+        _detachJointsForVertexDrag = false;
         _pendingJointWeldTarget = null;
         _pendingEdgeSnapTarget = null;
         SyncEditVerticesToggle();
@@ -804,6 +806,7 @@ public sealed partial class MainWindow
         _selectedVertexIndex = vertexIndex;
         _hoveredEdgeHit = null;
         _hoveredHandleIndex = -1;
+        _detachJointsForVertexDrag = false;
         _pendingEdgeSnapTarget = null;
         var members = VertexJointService.CollectJointMembers(_viewModel.Document, polygon, vertexIndex);
         if (members.Any(member => !VertexJointService.IsEditable(_viewModel.Document, member.Polygon)))
@@ -842,10 +845,12 @@ public sealed partial class MainWindow
         }
 
         var target = worldPoint;
+        var altHeld = IsKeyDown(VirtualKey.Menu);
+        var snappingAllowed = !altHeld && !_detachJointsForVertexDrag;
         VertexSnapTarget? weldTarget = null;
         EdgeSnapTarget? edgeTarget = null;
 
-        if (!IsKeyDown(VirtualKey.Menu))
+        if (snappingAllowed)
         {
             var excluded = new HashSet<VertexRef>(_jointDragMembers);
             var tolerance = PolygonVertexSnapRadius / Math.Max(0.0001, _zoom);
@@ -877,7 +882,7 @@ public sealed partial class MainWindow
             }
         }
 
-        if (weldTarget is null && edgeTarget is null && IsSnappingEnabled)
+        if (weldTarget is null && edgeTarget is null && snappingAllowed && IsSnappingEnabled)
         {
             target = new PointD(
                 GridSnap.Snap(target.X, GridSize, SnapThreshold),
@@ -897,15 +902,34 @@ public sealed partial class MainWindow
             return;
         }
 
-        VertexJointService.MoveMembers(_jointDragSnapshots, target);
+        if (altHeld && !_detachJointsForVertexDrag)
+        {
+            _detachJointsForVertexDrag = true;
+            if (VertexJointService.Unweld(_editingPolygon, _selectedVertexIndex))
+            {
+                editingSnapshot.JointIds[_selectedVertexIndex] = null;
+                _gestureChanged = true;
+                _viewModel.SetStatus("按住 Alt 拖曳頂點已解除共用點");
+            }
+        }
+
+        if (_detachJointsForVertexDrag)
+        {
+            VertexJointService.MoveMember(editingSnapshot, _selectedVertexIndex, target);
+            UpdatePolygonVisualImmediate(_editingPolygon);
+        }
+        else
+        {
+            VertexJointService.MoveMembers(_jointDragSnapshots, target);
+            foreach (var snapshot in _jointDragSnapshots)
+            {
+                UpdatePolygonVisualImmediate(snapshot.Polygon);
+            }
+        }
+
         _pendingJointWeldTarget = weldTarget;
         _pendingEdgeSnapTarget = edgeTarget;
         _gestureChanged = true;
-        foreach (var snapshot in _jointDragSnapshots)
-        {
-            UpdatePolygonVisualImmediate(snapshot.Polygon);
-        }
-
         RenderOverlay();
     }
 
@@ -951,6 +975,7 @@ public sealed partial class MainWindow
         _gestureChanged = false;
         _jointDragMembers = [];
         _jointDragSnapshots = [];
+        _detachJointsForVertexDrag = false;
         _pendingJointWeldTarget = null;
         _pendingEdgeSnapTarget = null;
     }

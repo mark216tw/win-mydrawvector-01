@@ -1,4 +1,5 @@
 ﻿using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Windows.ApplicationModel.Resources;
@@ -47,6 +48,7 @@ public sealed partial class MainWindow : Window
     private const double GridSize = 20;
     private const double MajorGridSize = 100;
     private const double SnapThreshold = 8;
+    private const double MoveDragThreshold = 4;
     private const double MinimumVisiblePage = 40;
     private const int VkOemPlus = 0xBB;
     private const int VkOemMinus = 0xBD;
@@ -180,6 +182,7 @@ public sealed partial class MainWindow : Window
     private int _hoveredHandleIndex = -1;
     private MoveSnapSession? _moveSnapSession;
     private PointD? _moveEdgeSnapPreview;
+    private bool _moveGestureArmed;
     private List<SceneObject> _objectClipboard = [];
     private List<PointD> _pencilWorldPoints = [];
     private XamlPath? _previewShape;
@@ -1987,6 +1990,18 @@ public sealed partial class MainWindow : Window
 
                 break;
             case DragMode.Move:
+                if (!_moveGestureArmed)
+                {
+                    var ddx = screenPoint.X - _dragStartScreen.X;
+                    var ddy = screenPoint.Y - _dragStartScreen.Y;
+                    if (ddx * ddx + ddy * ddy < MoveDragThreshold * MoveDragThreshold)
+                    {
+                        break;
+                    }
+
+                    _moveGestureArmed = true;
+                }
+
                 MoveSelection(worldPoint);
                 break;
             case DragMode.Resize:
@@ -2090,6 +2105,7 @@ public sealed partial class MainWindow : Window
         _jointsBrokenForTransform = false;
         _moveSnapSession = null;
         _moveEdgeSnapPreview = null;
+        _moveGestureArmed = false;
         _hoveredHandleIndex = -1;
         PreviewCanvas.Children.Clear();
         RenderAll();
@@ -2242,6 +2258,7 @@ public sealed partial class MainWindow : Window
         _gestureChanged = false;
         _jointsBrokenForTransform = false;
         _jointTranslationSession = null;
+        _moveGestureArmed = false;
         _startRotation = item.Transform.Rotation;
         _startAngle = AngleFromCenter(item.Transform, worldPoint);
     }
@@ -2266,6 +2283,7 @@ public sealed partial class MainWindow : Window
         _jointTranslationSession = null;
         _moveSnapSession = null;
         _moveEdgeSnapPreview = null;
+        _moveGestureArmed = false;
         _startAngle = Math.Atan2(
             worldPoint.Y - _groupStartBounds.CenterY,
             worldPoint.X - _groupStartBounds.CenterX);
@@ -2312,6 +2330,27 @@ public sealed partial class MainWindow : Window
         return item is PolygonObject polygon && VertexJointService.BreakJoints(polygon);
     }
 
+    private void BreakJointsForMoveIfNeeded()
+    {
+        if (_jointTranslationSession is null)
+        {
+            return;
+        }
+
+        _jointTranslationSession = null;
+        var brokeJoints = false;
+        foreach (var (item, _) in _dragStartStates)
+        {
+            brokeJoints |= BreakPolygonJoints(item);
+        }
+
+        if (brokeJoints)
+        {
+            _gestureChanged = true;
+            _viewModel.SetStatus("移動時按住 Alt 已解除共用點");
+        }
+    }
+
     private void BeginMoveGesture(Point screenPoint, PointD worldPoint)
     {
         HideSelectionActions();
@@ -2327,6 +2366,7 @@ public sealed partial class MainWindow : Window
             movedPolygons);
         _moveSnapSession = null;
         _moveEdgeSnapPreview = null;
+        _moveGestureArmed = false;
         if (movedPolygons.Count > 0)
         {
             var excluded = new HashSet<PolygonObject>();
@@ -2356,9 +2396,14 @@ public sealed partial class MainWindow : Window
         var dx = worldPoint.X - _dragStartWorld.X;
         var dy = worldPoint.Y - _dragStartWorld.Y;
         _moveEdgeSnapPreview = null;
+        var altHeld = IsKeyDown(VirtualKey.Menu);
+        if (altHeld)
+        {
+            BreakJointsForMoveIfNeeded();
+        }
 
         var snapped = false;
-        if (_moveSnapSession is not null && !IsKeyDown(VirtualKey.Menu))
+        if (_moveSnapSession is not null && !altHeld)
         {
             snapped = _moveSnapSession.TrySnap(
                 dx,
@@ -2705,6 +2750,7 @@ public sealed partial class MainWindow : Window
         _jointsBrokenForTransform = false;
         _moveSnapSession = null;
         _moveEdgeSnapPreview = null;
+        _moveGestureArmed = false;
         _hoveredHandleIndex = -1;
     }
 
@@ -5830,8 +5876,17 @@ public sealed partial class MainWindow : Window
 
     private static bool IsKeyDown(VirtualKey key)
     {
+        if (key == VirtualKey.Menu &&
+            (GetAsyncKeyState((int)VirtualKey.Menu) & 0x8000) != 0)
+        {
+            return true;
+        }
+
         return InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
     }
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 
     private void CutMenuItem_Click(object sender, RoutedEventArgs e)
     {

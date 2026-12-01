@@ -4,6 +4,80 @@
 
 ---
 
+## 2026-12-01 - v1.13.0
+
+### 目標
+讓按住 `Alt` 拖曳時，除了停用吸附，也能解除共用點，使多邊形能真正脫離相連圖形獨立移動。
+
+### 變更
+- `src/MyDrawVector.Core/Geometry/VertexJointService.cs`：新增 `MoveMember`，只移動快照中的指定頂點。
+- `src/MyDrawVector/MainWindow.Polygon.cs`：頂點拖曳在 `Alt` 期間解除該頂點共用點，且只移動該頂點、不再連動其他圖形。
+- `src/MyDrawVector/MainWindow.xaml.cs`：整體移動在 `Alt` 期間解除選取多邊形的共用點，不再透過 `JointTranslationSession` 帶動相連圖形。
+- `tests/MyDrawVector.Core.Tests/VertexJointTests.cs`：新增 `MoveMember` 只移動指定頂點、不影響夥伴圖形的測試。
+- `README.md`、`CHANGELOG.md`、`RELEASE_NOTES.md`、`docs/USER_GUIDE.md`、`docs/FEATURE_SPEC.md`、`docs/ARCHITECTURE.md`：同步補充 `Alt` 會解除共用點。
+- `docs/DEVELOPMENT.md`：更新對應版本、zip 範例與版本規則範例為 1.13.0。
+- `src/MyDrawVector/app.manifest`：`assemblyIdentity` 版本同步為 1.13.0.0。
+- 版本更新為 1.13.0（`AssemblyVersion` 1.13.0.0）。
+
+### 問題與解法
+- 先前 `Alt` 只停用吸附，但拖曳共用點或共用邊的多邊形時，`JointTranslationSession` 仍會帶動相連圖形，看起來像「無法脫離吸附」。改為在 `Alt` 拖曳時 `BreakJoints`／`Unweld` 並停止連動。
+- `MoveMember` 需同步清除快照中的 `JointIds`，否則 `ApplyWorldVertices` 會把剛解除的 jointId 寫回。
+
+### 待辦
+- 尚未實機驗證高 DPI 與觸控下的操作手感。
+
+### 驗證
+- `dotnet build MyDrawVector.slnx -c Debug`：0 警告、0 錯誤。
+- `dotnet test tests\MyDrawVector.Core.Tests\MyDrawVector.Core.Tests.csproj -c Debug`：69 項通過。
+- `dotnet format MyDrawVector.slnx --verify-no-changes`：通過。
+
+---
+
+## 2026-11-30 - v1.12.2
+
+### 目標
+修正拖曳時按住 Alt 無法暫時忽略吸附的問題。
+
+### 變更
+- `src/MyDrawVector/MainWindow.xaml.cs`：`IsKeyDown(VirtualKey.Menu)` 改用 Win32 `GetAsyncKeyState` 讀取 Alt 的即時硬體狀態，並保留 `InputKeyboardSource` 作為後備。
+- `Directory.Build.props`：版本更新為 1.12.2（`AssemblyVersion` 維持 1.12.0.0）。
+- `CHANGELOG.md`：補上本次修正說明。
+
+### 問題與解法
+- `InputKeyboardSource.GetKeyStateForCurrentThread` 依賴執行緒訊息佇列的 `GetKeyState`；Alt 觸發選單鍵盤模式後，執行緒狀態可能被清為放開，導致吸附判斷持續認為 Alt 未按下。改以 `GetAsyncKeyState` 取得實體按鍵狀態，再以執行緒狀態補強。
+
+### 待辦
+- 仍需實機確認 Alt 拖曳期間不會開啟選單且吸附完全停用。
+
+### 驗證
+- `dotnet build MyDrawVector.slnx -c Debug`：0 警告、0 錯誤。
+- `dotnet test tests\MyDrawVector.Core.Tests\MyDrawVector.Core.Tests.csproj -c Debug`：68 項通過。
+- `dotnet format MyDrawVector.slnx --verify-no-changes`：通過。
+- Debug 執行檔啟動後主視窗成功建立並保持執行。
+
+---
+
+## 2026-11-30 - v1.12.1
+
+### 目標
+修正與其他多邊形共用點或邊線相鄰時，單純點擊多邊形會因微小滑鼠位移觸發吸附而導致圖形位移的問題。
+
+### 變更
+- `src/MyDrawVector/MainWindow.xaml.cs`：新增 `MoveDragThreshold`（4 DIP）與 `_moveGestureArmed`；`DragMode.Move` 需超過門檻才開始移動與吸附，並在手勢開始、結束與取消時重設。
+- `Directory.Build.props`：版本更新為 1.12.1（`AssemblyVersion` 維持 1.12.0.0）。
+- `CHANGELOG.md`：補上本次修正說明。
+
+### 問題與解法
+- `PointerMoved` 在移動手勢中無條件呼叫 `MoveSelection`，滑鼠僅抖動 1～2px 就會被 `MoveSnapSession` 或格線吸附拉動；加入以螢幕 DIP 計算的拖曳門檻，點擊不再觸發移動，超過門檻後仍維持原有吸附行為。
+
+### 待辦
+- 尚未實機驗證觸控與高 DPI 下的門檻手感。
+
+### 驗證
+- `dotnet build src\MyDrawVector\MyDrawVector.csproj -c Debug`：0 警告、0 錯誤。
+
+---
+
 ## 2026-11-30 - v1.12.0
 
 ### 目標

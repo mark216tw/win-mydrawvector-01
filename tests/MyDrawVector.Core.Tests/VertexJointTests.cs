@@ -127,6 +127,36 @@ public sealed class VertexJointTests
     }
 
     [Fact]
+    public void MoveMember_MovesOnlySelectedVertexAndLeavesPartners()
+    {
+        var document = Document.CreateDefault();
+        var first = AddPolygon(
+            document,
+            new PointD(0, 0),
+            new PointD(100, 0),
+            new PointD(50, 100));
+        var second = AddPolygon(
+            document,
+            new PointD(100, 0),
+            new PointD(200, 0),
+            new PointD(150, 100));
+        first.Vertices[1].JointId = "shared";
+        second.Vertices[0].JointId = "shared";
+
+        var members = VertexJointService.CollectJointMembers(document, first, 1);
+        var snapshots = VertexJointService.CreateSnapshots(members);
+        var firstSnapshot = snapshots.Single(snapshot => ReferenceEquals(snapshot.Polygon, first));
+        firstSnapshot.JointIds[1] = null;
+
+        VertexJointService.MoveMember(firstSnapshot, 1, new PointD(140, 30));
+
+        AssertClose(new PointD(140, 30), PolygonGeometry.GetWorldVertices(first)[1]);
+        AssertClose(new PointD(0, 0), PolygonGeometry.GetWorldVertices(first)[0]);
+        AssertClose(new PointD(50, 100), PolygonGeometry.GetWorldVertices(first)[2]);
+        AssertClose(new PointD(100, 0), PolygonGeometry.GetWorldVertices(second)[0]);
+    }
+
+    [Fact]
     public void Weld_MergesExistingJointGroups()
     {
         var document = Document.CreateDefault();

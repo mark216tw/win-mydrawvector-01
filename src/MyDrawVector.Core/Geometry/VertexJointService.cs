@@ -203,6 +203,21 @@ public static class VertexJointService
         }
     }
 
+    public static void MoveMember(JointEditSnapshot snapshot, int vertexIndex, PointD targetWorld)
+    {
+        if (vertexIndex < 0 || vertexIndex >= snapshot.WorldPoints.Count)
+        {
+            return;
+        }
+
+        snapshot.WorldPoints[vertexIndex] = targetWorld;
+        PolygonGeometry.ApplyWorldVertices(
+            snapshot.Polygon,
+            snapshot.WorldPoints,
+            snapshot.SmoothFlags,
+            snapshot.JointIds);
+    }
+
     public static string Weld(
         Document document,
         VertexRef first,
