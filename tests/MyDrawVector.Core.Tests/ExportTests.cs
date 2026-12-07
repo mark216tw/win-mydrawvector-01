@@ -206,6 +206,43 @@ public sealed class ExportTests
         return document;
     }
 
+    [Fact]
+    public void RasterExporter_Png_PreservesTransparentBackgroundAndScale()
+    {
+        var document = BuildSampleDocument();
+        document.Canvas.Background = "#00000000";
+
+        var png = RasterExporter.ExportPng(document, BuildAssets(), scale: 2.0);
+
+        Assert.True(png.Length > 8);
+        Assert.Equal([0x89, 0x50, 0x4E, 0x47], png[..4]);
+        using var bitmap = SkiaSharp.SKBitmap.Decode(png);
+        Assert.NotNull(bitmap);
+        Assert.Equal(800, bitmap.Width);
+        Assert.Equal(600, bitmap.Height);
+        Assert.Equal(0, bitmap.GetPixel(0, 0).Alpha);
+    }
+
+    [Fact]
+    public void RasterExporter_Jpeg_CompositesTransparentBackgroundOnWhite()
+    {
+        var document = BuildSampleDocument();
+        document.Canvas.Background = "#00000000";
+
+        var jpg = RasterExporter.ExportJpeg(document, BuildAssets(), scale: 1.0);
+
+        Assert.True(jpg.Length > 4);
+        Assert.Equal([0xFF, 0xD8], jpg[..2]);
+        using var bitmap = SkiaSharp.SKBitmap.Decode(jpg);
+        Assert.NotNull(bitmap);
+        Assert.Equal(400, bitmap.Width);
+        Assert.Equal(300, bitmap.Height);
+        var corner = bitmap.GetPixel(0, 0);
+        Assert.Equal(255, corner.Red);
+        Assert.Equal(255, corner.Green);
+        Assert.Equal(255, corner.Blue);
+    }
+
     private static Dictionary<string, byte[]> BuildAssets()
     {
         return new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)

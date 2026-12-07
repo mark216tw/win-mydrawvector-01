@@ -10,11 +10,12 @@ public sealed class FileService
         IReadOnlyDictionary<string, StoredImage> images,
         string path)
     {
+        var (documentJson, assetInfos) = DocumentPackageService.CreateSnapshot(document, pruneUnusedAssets: true);
         var assets = images.ToDictionary(
             pair => pair.Key,
             pair => pair.Value.Data,
             StringComparer.OrdinalIgnoreCase);
-        return DocumentPackageService.SaveAsync(document, assets, path);
+        return Task.Run(() => DocumentPackageService.SaveSnapshotAsync(documentJson, assetInfos, assets, path));
     }
 
     public Task<(Document Document, Dictionary<string, byte[]> Assets)> OpenAsync(string path)

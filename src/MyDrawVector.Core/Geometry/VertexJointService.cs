@@ -279,6 +279,79 @@ public static class VertexJointService
         return changed;
     }
 
+    public static bool BreakExternalJoints(
+        Document document,
+        IReadOnlyCollection<PolygonObject> groupPolygons)
+    {
+        if (groupPolygons.Count == 0)
+        {
+            return false;
+        }
+
+        var groupSet = new HashSet<PolygonObject>(groupPolygons, ReferenceEqualityComparer.Instance);
+        var externalJointIds = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var polygon in document.Objects.OfType<PolygonObject>())
+        {
+            if (groupSet.Contains(polygon))
+            {
+                continue;
+            }
+
+            foreach (var vertex in polygon.Vertices)
+            {
+                if (!string.IsNullOrEmpty(vertex.JointId))
+                {
+                    externalJointIds.Add(vertex.JointId);
+                }
+            }
+        }
+
+        if (externalJointIds.Count == 0)
+        {
+            return false;
+        }
+
+        var internalCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var polygon in groupSet)
+        {
+            foreach (var vertex in polygon.Vertices)
+            {
+                if (vertex.JointId is not null && externalJointIds.Contains(vertex.JointId))
+                {
+                    internalCounts.TryGetValue(vertex.JointId, out var count);
+                    internalCounts[vertex.JointId] = count + 1;
+                }
+            }
+        }
+
+        if (internalCounts.Count == 0)
+        {
+            return false;
+        }
+
+        var remap = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var (jointId, count) in internalCounts)
+        {
+            remap[jointId] = count >= 2 ? Guid.NewGuid().ToString("N") : null;
+        }
+
+        var changed = false;
+        foreach (var polygon in groupSet)
+        {
+            foreach (var vertex in polygon.Vertices)
+            {
+                if (vertex.JointId is not null && remap.TryGetValue(vertex.JointId, out var replacement))
+                {
+                    vertex.JointId = replacement;
+                    changed = true;
+                }
+            }
+        }
+
+        return changed;
+    }
+
     public static List<PolygonObject> TranslateJointPartners(
         Document document,
         IReadOnlyList<PolygonObject> movedPolygons)

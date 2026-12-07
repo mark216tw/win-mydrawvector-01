@@ -1,9 +1,12 @@
+using System.IO.Compression;
+using System.Text;
+
 namespace MyDrawVector.Core.History;
 
 public sealed class UndoManager
 {
-    private readonly List<string> _undo = [];
-    private readonly List<string> _redo = [];
+    private readonly List<byte[]> _undo = [];
+    private readonly List<byte[]> _redo = [];
     private string? _lastCoalesceKey;
     private DateTime _lastCoalesceAt;
 
@@ -19,7 +22,7 @@ public sealed class UndoManager
 
     public void Push(string state)
     {
-        Add(state);
+        Add(Compress(state));
         _lastCoalesceKey = null;
     }
 
@@ -36,7 +39,7 @@ public sealed class UndoManager
             return;
         }
 
-        Add(state);
+        Add(Compress(state));
         _lastCoalesceKey = key;
         _lastCoalesceAt = DateTime.UtcNow;
     }
@@ -50,9 +53,9 @@ public sealed class UndoManager
 
         var state = _undo[^1];
         _undo.RemoveAt(_undo.Count - 1);
-        _redo.Add(currentState);
+        _redo.Add(Compress(currentState));
         _lastCoalesceKey = null;
-        return state;
+        return Decompress(state);
     }
 
     public string? Redo(string currentState)
@@ -64,9 +67,9 @@ public sealed class UndoManager
 
         var state = _redo[^1];
         _redo.RemoveAt(_redo.Count - 1);
-        _undo.Add(currentState);
+        _undo.Add(Compress(currentState));
         _lastCoalesceKey = null;
-        return state;
+        return Decompress(state);
     }
 
     public void Clear()
@@ -76,7 +79,7 @@ public sealed class UndoManager
         _lastCoalesceKey = null;
     }
 
-    private void Add(string state)
+    private void Add(byte[] state)
     {
         _undo.Add(state);
         if (_undo.Count > Limit)
@@ -85,5 +88,26 @@ public sealed class UndoManager
         }
 
         _redo.Clear();
+    }
+
+    private static byte[] Compress(string text)
+    {
+        var utf8 = Encoding.UTF8.GetBytes(text);
+        using var output = new MemoryStream();
+        using (var brotli = new BrotliStream(output, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            brotli.Write(utf8, 0, utf8.Length);
+        }
+
+        return output.ToArray();
+    }
+
+    private static string Decompress(byte[] data)
+    {
+        using var input = new MemoryStream(data);
+        using var brotli = new BrotliStream(input, CompressionMode.Decompress);
+        using var output = new MemoryStream();
+        brotli.CopyTo(output);
+        return Encoding.UTF8.GetString(output.GetBuffer(), 0, (int)output.Length);
     }
 }

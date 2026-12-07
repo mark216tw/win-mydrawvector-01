@@ -4,12 +4,23 @@
       <stop offset="0" stop-color="#1e40af" />
       <stop offset="1" stop-color="#0ea5e9" />
     </linearGradient>
-    <linearGradient id="star" x1="0" y1="0" x2="0" y2="1">
+    <linearGradient id="nib" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" />
+      <stop offset="1" stop-color="#dbeafe" />
+    </linearGradient>
+    <linearGradient id="collar" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#fff157" />
-      <stop offset="1" stop-color="#fab819" />
+      <stop offset="1" stop-color="#f59e0b" />
     </linearGradient>
   </defs>
   <rect width="1024" height="1024" rx="225" fill="url(#background)" />
-  <path d="M512 159 589 404 846 399 636 548 720 791 512 640 304 791 388 548 178 399 435 404Z" fill="#051437" opacity="0.4" transform="translate(10 16)" />
-  <path d="M512 159 589 404 846 399 636 548 720 791 512 640 304 791 388 548 178 399 435 404Z" fill="url(#star)" stroke="#6f4508" stroke-width="36" stroke-linejoin="round" />
+  <g fill="#051437" opacity="0.38" transform="translate(12 20)">
+    <path d="M512 148 C586 250 734 372 752 468 C736 558 684 636 652 692 L372 692 C340 636 288 558 272 468 C290 372 438 250 512 148 Z" />
+    <rect x="332" y="736" width="360" height="128" rx="34" />
+  </g>
+  <path d="M512 148 C586 250 734 372 752 468 C736 558 684 636 652 692 L372 692 C340 636 288 558 272 468 C290 372 438 250 512 148 Z" fill="url(#nib)" />
+  <line x1="512" y1="164" x2="512" y2="476" stroke="#1e3a8a" stroke-width="30" stroke-linecap="round" />
+  <circle cx="512" cy="476" r="58" fill="#1e3a8a" />
+  <path d="M512 148 C586 250 734 372 752 468 C736 558 684 636 652 692 L372 692 C340 636 288 558 272 468 C290 372 438 250 512 148 Z" fill="none" stroke="#0f172a" stroke-width="28" stroke-linejoin="round" />
+  <rect x="332" y="736" width="360" height="128" rx="34" fill="url(#collar)" stroke="#0f172a" stroke-width="28" stroke-linejoin="round" />
 </svg>

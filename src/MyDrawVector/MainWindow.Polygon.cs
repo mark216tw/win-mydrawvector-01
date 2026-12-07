@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using MyDrawVector.Controls;
+using MyDrawVector.Core.Editing;
 using MyDrawVector.Core.Geometry;
 using MyDrawVector.Core.Models;
 using MyDrawVector.Core.Serialization;
@@ -1072,20 +1073,14 @@ public sealed partial class MainWindow
 
     private void ConvertPolygonVertices(bool smooth)
     {
-        if (PrimarySelection is not PolygonObject polygon)
+        if (!_viewModel.HasSelection)
         {
             return;
         }
 
-        if (polygon.Vertices.All(v => v.IsSmooth == smooth))
+        if (!SelectionPropertyService.ApplyPolygonVerticesSmooth(_viewModel.Selection, smooth, () => _viewModel.PushUndo()))
         {
             return;
-        }
-
-        _viewModel.PushUndo();
-        foreach (var vertex in polygon.Vertices)
-        {
-            vertex.IsSmooth = smooth;
         }
 
         _viewModel.MarkDirty();
@@ -1103,8 +1098,15 @@ public sealed partial class MainWindow
     private void RenderPolygonEditOverlay(PolygonObject polygon)
     {
         HideSelectionActions();
-        RenderSelectionTransformOverlay(polygon);
-        var accentBrush = new SolidColorBrush(Colors.DodgerBlue);
+        _overlayRenderer.RenderSingleSelection(
+            OverlayCanvas,
+            polygon,
+            WorldToScreen,
+            GetHandleScreenPoints(polygon),
+            GetRotationHandleScreenPoints(polygon),
+            _hoveredHandleIndex,
+            _moveEdgeSnapPreview);
+        var accentBrush = ColorHelper.Brush("#FF1E90FF");
 
         // Draw screen-space contour guide
         var segments = PolygonGeometry.BuildSegments(polygon);
@@ -1180,8 +1182,6 @@ public sealed partial class MainWindow
         {
             RenderEdgeSnapMarker(_pendingEdgeSnapTarget.Value.WorldPoint);
         }
-
-        RenderMoveEdgeSnapPreview();
     }
 
     private void AddVertexHandleVisual(
@@ -1299,45 +1299,33 @@ public sealed partial class MainWindow
 
     private void PolygonSmoothnessSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
-        if (_isApplyingInspector || PrimarySelection is not PolygonObject polygon)
+        if (_isApplyingInspector || !_viewModel.HasSelection)
         {
             return;
         }
 
         var percent = Math.Clamp(Math.Round(e.NewValue), 0, 100);
-        ApplyPolygonSmoothness(polygon, percent);
+        ApplySelectionPolygonSmoothness(percent);
     }
 
     private void PolygonSmoothnessSlider_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
     {
-        // Smoothness changes already push coalesced undo entries in ApplyPolygonSmoothness.
+        // Smoothness changes already push coalesced undo entries in ApplySelectionPolygonSmoothness.
     }
 
-    private void PolygonSmoothnessBox_ValueChanged(object? sender, NumericFieldValueChangedEventArgs args)
-    {
-        if (_isApplyingInspector || PrimarySelection is not PolygonObject polygon || double.IsNaN(args.Value))
-        {
-            return;
-        }
-
-        var percent = Math.Clamp(Math.Round(args.Value), 0, 100);
-        ApplyPolygonSmoothness(polygon, percent);
-    }
-
-    private void ApplyPolygonSmoothness(PolygonObject polygon, double percent)
+    private void ApplySelectionPolygonSmoothness(double percent)
     {
         var smoothness = percent / 100.0;
-        if (Math.Abs(polygon.Smoothness - smoothness) < 1e-4)
+        if (!SelectionPropertyService.ApplyPolygonSmoothness(
+                _viewModel.Selection,
+                smoothness,
+                () => _viewModel.PushUndo("polygonSmoothness")))
         {
             return;
         }
-
-        _viewModel.PushUndo("polygonSmoothness");
-        polygon.Smoothness = smoothness;
 
         _isApplyingInspector = true;
         PolygonSmoothnessSlider.Value = percent;
-        PolygonSmoothnessBox.Value = percent;
         PolygonSmoothnessValueText.Text = $"{percent:0}%";
         _isApplyingInspector = false;
 

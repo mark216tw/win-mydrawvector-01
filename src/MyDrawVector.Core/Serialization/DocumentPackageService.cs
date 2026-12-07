@@ -9,12 +9,54 @@ public static class DocumentPackageService
 {
     private static readonly JsonSerializerOptions ManifestOptions = new() { WriteIndented = true };
 
-    public static async Task SaveAsync(
+    public static Task SaveAsync(
         Document document,
+        IReadOnlyDictionary<string, byte[]> assets,
+        string path,
+        bool pruneUnusedAssets = false)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(assets);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        var (documentJson, assetInfos) = CreateSnapshot(document, pruneUnusedAssets);
+        return SaveSnapshotAsync(documentJson, assetInfos, assets, path);
+    }
+
+    public static (string DocumentJson, IReadOnlyList<AssetInfo> Assets) CreateSnapshot(
+        Document document,
+        bool pruneUnusedAssets = false)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+
+        if (!pruneUnusedAssets)
+        {
+            return (DocumentSerializer.Serialize(document), document.Assets.ToList());
+        }
+
+        var referencedIds = document.GetReferencedAssetIds();
+        var filteredAssets = document.Assets
+            .Where(asset => referencedIds.Contains(asset.Id))
+            .ToList();
+        var snapshotDocument = new Document
+        {
+            Canvas = document.Canvas,
+            Layers = document.Layers,
+            Objects = document.Objects,
+            Assets = filteredAssets,
+            Groups = document.Groups,
+        };
+        return (DocumentSerializer.Serialize(snapshotDocument), filteredAssets);
+    }
+
+    public static async Task SaveSnapshotAsync(
+        string documentJson,
+        IReadOnlyList<AssetInfo> assetInfos,
         IReadOnlyDictionary<string, byte[]> assets,
         string path)
     {
-        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(documentJson);
+        ArgumentNullException.ThrowIfNull(assetInfos);
         ArgumentNullException.ThrowIfNull(assets);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
@@ -53,17 +95,17 @@ public static class DocumentPackageService
                 var manifestEntry = archive.CreateEntry("manifest.json", CompressionLevel.Optimal);
                 await using (var manifestStream = manifestEntry.Open())
                 {
-                    await JsonSerializer.SerializeAsync(manifestStream, manifest, ManifestOptions);
+                    await JsonSerializer.SerializeAsync(manifestStream, manifest, ManifestOptions).ConfigureAwait(false);
                 }
 
                 var documentEntry = archive.CreateEntry("document.json", CompressionLevel.Optimal);
                 await using (var documentStream = documentEntry.Open())
                 await using (var writer = new StreamWriter(documentStream, new UTF8Encoding(false)))
                 {
-                    await writer.WriteAsync(DocumentSerializer.Serialize(document));
+                    await writer.WriteAsync(documentJson).ConfigureAwait(false);
                 }
 
-                foreach (var asset in document.Assets)
+                foreach (var asset in assetInfos)
                 {
                     if (!assets.TryGetValue(asset.Id, out var data) ||
                         !IsSafeAssetFileName(asset.FileName))
@@ -73,7 +115,7 @@ public static class DocumentPackageService
 
                     var assetEntry = archive.CreateEntry($"assets/{asset.FileName}", CompressionLevel.NoCompression);
                     await using var assetStream = assetEntry.Open();
-                    await assetStream.WriteAsync(data);
+                    await assetStream.WriteAsync(data).ConfigureAwait(false);
                 }
             }
 
@@ -116,7 +158,7 @@ public static class DocumentPackageService
         await using (var stream = documentEntry.Open())
         using (var reader = new StreamReader(stream, Encoding.UTF8))
         {
-            json = await reader.ReadToEndAsync();
+            json = await reader.ReadToEndAsync().ConfigureAwait(false);
         }
 
         var document = DocumentSerializer.Deserialize(json);
@@ -136,7 +178,7 @@ public static class DocumentPackageService
 
             await using var stream = entry.Open();
             using var memory = new MemoryStream();
-            await stream.CopyToAsync(memory);
+            await stream.CopyToAsync(memory).ConfigureAwait(false);
             assets[asset.Id] = memory.ToArray();
         }
 

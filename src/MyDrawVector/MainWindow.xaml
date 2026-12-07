@@ -115,7 +115,6 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <Button
                             Grid.Column="0"
@@ -123,16 +122,48 @@
                             Style="{StaticResource RowIconButtonStyle}"
                             ToolTipService.ToolTip="顯示／隱藏"
                             AutomationProperties.Name="切換物件顯示">
-                            <Grid>
-                                <FontIcon FontSize="12" Glyph="&#xE890;" Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}" />
-                                <FontIcon FontSize="12" Glyph="&#xED1A;" Visibility="{Binding IsVisible, Converter={StaticResource InverseBoolToVisibility}}" />
+                            <Grid Width="14" Height="14">
+                                <FontIcon
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    FontSize="12"
+                                    Glyph="&#xE890;"
+                                    Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}" />
+                                <Grid Visibility="{Binding IsVisible, Converter={StaticResource InverseBoolToVisibility}}">
+                                    <FontIcon
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        FontSize="12"
+                                        Glyph="&#xE890;"
+                                        Opacity="0.45" />
+                                    <Line
+                                        X1="1"
+                                        Y1="13"
+                                        X2="13"
+                                        Y2="1"
+                                        Stroke="{ThemeResource TextFillColorPrimaryBrush}"
+                                        StrokeEndLineCap="Round"
+                                        StrokeStartLineCap="Round"
+                                        StrokeThickness="1.5" />
+                                </Grid>
                             </Grid>
                         </Button>
-                        <TextBlock
+                        <StackPanel
                             Grid.Column="1"
                             VerticalAlignment="Center"
-                            Text="{Binding Name}"
-                            TextTrimming="CharacterEllipsis" />
+                            Orientation="Horizontal"
+                            Spacing="6">
+                            <FontIcon
+                                VerticalAlignment="Center"
+                                FontSize="12"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Glyph="&#xE81E;"
+                                Visibility="{Binding IsGroup, Converter={StaticResource BoolToVisibility}}" />
+                            <TextBlock
+                                VerticalAlignment="Center"
+                                Text="{Binding DisplayName}"
+                                TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
                         <Button
                             Grid.Column="2"
                             Click="ObjectRowLock_Click"
@@ -159,9 +190,30 @@
                             Style="{StaticResource RowIconButtonStyle}"
                             ToolTipService.ToolTip="顯示／隱藏"
                             AutomationProperties.Name="切換圖層顯示">
-                            <Grid>
-                                <FontIcon FontSize="12" Glyph="&#xE890;" Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}" />
-                                <FontIcon FontSize="12" Glyph="&#xED1A;" Visibility="{Binding IsVisible, Converter={StaticResource InverseBoolToVisibility}}" />
+                            <Grid Width="14" Height="14">
+                                <FontIcon
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    FontSize="12"
+                                    Glyph="&#xE890;"
+                                    Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}" />
+                                <Grid Visibility="{Binding IsVisible, Converter={StaticResource InverseBoolToVisibility}}">
+                                    <FontIcon
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        FontSize="12"
+                                        Glyph="&#xE890;"
+                                        Opacity="0.45" />
+                                    <Line
+                                        X1="1"
+                                        Y1="13"
+                                        X2="13"
+                                        Y2="1"
+                                        Stroke="{ThemeResource TextFillColorPrimaryBrush}"
+                                        StrokeEndLineCap="Round"
+                                        StrokeStartLineCap="Round"
+                                        StrokeThickness="1.5" />
+                                </Grid>
                             </Grid>
                         </Button>
                         <TextBlock
@@ -211,6 +263,11 @@
                             <MenuFlyoutItem Text="2×（高畫質）" Tag="2" Click="ExportScale_Click" />
                             <MenuFlyoutItem Text="3×（超高畫質）" Tag="3" Click="ExportScale_Click" />
                         </MenuFlyoutSubItem>
+                        <MenuFlyoutSubItem x:Uid="ExportJpgMenu" Text="JPG 圖片">
+                            <MenuFlyoutItem Text="1×（標準）" Tag="1" Click="ExportJpgScale_Click" />
+                            <MenuFlyoutItem Text="2×（高畫質）" Tag="2" Click="ExportJpgScale_Click" />
+                            <MenuFlyoutItem Text="3×（超高畫質）" Tag="3" Click="ExportJpgScale_Click" />
+                        </MenuFlyoutSubItem>
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem x:Uid="ExportSvgMenuItem" Text="SVG 向量圖" Click="ExportSvg_Click" />
                         <MenuFlyoutItem x:Uid="ExportPdfMenuItem" Text="PDF 文件" Click="ExportPdf_Click" />
@@ -227,6 +284,9 @@
                     <MenuFlyoutItem x:Uid="DuplicateMenuItem" x:Name="DuplicateMenuItem" Text="再製" KeyboardAcceleratorTextOverride="Ctrl+D" Click="DuplicateMenuItem_Click" />
                     <MenuFlyoutItem x:Uid="DeleteMenuItem" x:Name="DeleteMenuItem" Text="刪除" KeyboardAcceleratorTextOverride="Delete" Click="DeleteMenuItem_Click" />
                     <MenuFlyoutItem x:Uid="SelectAllMenuItem" Text="全選" KeyboardAcceleratorTextOverride="Ctrl+A" Click="SelectAllMenuItem_Click" />
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem x:Uid="GroupMenuItem" x:Name="GroupMenuItem" Text="群組" KeyboardAcceleratorTextOverride="Ctrl+G" Click="GroupMenuItem_Click" />
+                    <MenuFlyoutItem x:Uid="UngroupMenuItem" x:Name="UngroupMenuItem" Text="取消群組" KeyboardAcceleratorTextOverride="Ctrl+Shift+G" Click="UngroupMenuItem_Click" />
                 </MenuBarItem>
                 <MenuBarItem x:Uid="SettingsMenu" Title="設定">
                     <MenuFlyoutItem x:Uid="PreferencesMenuItem" Text="偏好設定" Click="Preferences_Click" />
@@ -460,7 +520,7 @@
                                         TextWrapping="Wrap" />
 
                                     <StackPanel x:Name="ShapeSection" Spacing="8" Visibility="Collapsed">
-                                        <TextBlock FontWeight="SemiBold" Text="圖形樣式" />
+                                        <TextBlock x:Name="ShapeSectionHeader" FontWeight="SemiBold" Text="圖形樣式" />
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <Button x:Name="FillColorButton" Style="{StaticResource CommandButtonStyle}">
                                                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -577,7 +637,7 @@
                                                 </Button.Flyout>
                                             </Button>
                                         </StackPanel>
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <StackPanel x:Name="ShapeToggleRow" Orientation="Horizontal" Spacing="6">
                                             <ToggleButton
                                                 x:Uid="ShapeFillToggle"
                                                 x:Name="FillEnabledToggle"
@@ -631,7 +691,7 @@
                                                 Content="解除共用點"
                                                 HorizontalAlignment="Stretch"
                                                 Style="{StaticResource CommandButtonStyle}" />
-                                            <StackPanel Spacing="4">
+                                            <StackPanel x:Name="PolygonSmoothnessPanel" Spacing="4" Visibility="Collapsed">
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
@@ -657,12 +717,6 @@
                                                     Value="50"
                                                     ValueChanged="PolygonSmoothnessSlider_ValueChanged"
                                                     PointerCaptureLost="PolygonSmoothnessSlider_PointerCaptureLost" />
-                                                <controls:NumericField
-                                                    x:Name="PolygonSmoothnessBox"
-                                                    Header="平滑度 (%)"
-                                                    Minimum="0"
-                                                    Maximum="100"
-                                                    ValueChanged="PolygonSmoothnessBox_ValueChanged" />
                                             </StackPanel>
                                             <TextBlock
                                                 x:Uid="PolygonEditHint"
@@ -742,7 +796,19 @@
                                     </StackPanel>
 
                                     <StackPanel x:Name="OpacitySection" Spacing="8">
-                                        <TextBlock FontWeight="SemiBold" Text="透明度" />
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock FontWeight="SemiBold" Text="透明度" />
+                                            <TextBlock
+                                                x:Name="OpacityValueText"
+                                                Grid.Column="1"
+                                                VerticalAlignment="Center"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="100%" />
+                                        </Grid>
                                         <Slider x:Name="OpacitySlider" Maximum="1" Minimum="0" StepFrequency="0.05" ValueChanged="OpacitySlider_ValueChanged" />
                                     </StackPanel>
 
@@ -758,6 +824,26 @@
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <Button Click="FlipHorizontal_Click" Content="水平翻轉" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="水平翻轉" ToolTipService.ToolTip="水平翻轉" />
                                             <Button Click="FlipVertical_Click" Content="垂直翻轉" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="垂直翻轉" ToolTipService.ToolTip="垂直翻轉" />
+                                        </StackPanel>
+
+                                        <TextBlock x:Uid="GroupSectionHeader" FontWeight="SemiBold" Text="群組" />
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <Button
+                                                x:Uid="GroupButton"
+                                                x:Name="GroupButton"
+                                                Click="GroupMenuItem_Click"
+                                                Content="群組"
+                                                Style="{StaticResource CommandButtonStyle}"
+                                                AutomationProperties.Name="將選取物件設為群組"
+                                                ToolTipService.ToolTip="群組 (Ctrl+G)" />
+                                            <Button
+                                                x:Uid="UngroupButton"
+                                                x:Name="UngroupButton"
+                                                Click="UngroupMenuItem_Click"
+                                                Content="取消群組"
+                                                Style="{StaticResource CommandButtonStyle}"
+                                                AutomationProperties.Name="取消選取物件的群組"
+                                                ToolTipService.ToolTip="取消群組 (Ctrl+Shift+G)" />
                                         </StackPanel>
 
                                         <TextBlock FontWeight="SemiBold" Text="物件順序（目前圖層）" />
@@ -1009,6 +1095,42 @@
                         Style="{StaticResource CommandButtonStyle}"
                         ToolTipService.ToolTip="關閉"
                         AutomationProperties.Name="關閉提示">
+                        <FontIcon FontSize="12" Glyph="&#xE711;" />
+                    </Button>
+                </StackPanel>
+            </Border>
+
+            <Border
+                x:Name="ExportToast"
+                Grid.Column="1"
+                Margin="0,0,0,20"
+                Padding="6,4"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Bottom"
+                Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Button
+                        x:Name="ExportToastOpenButton"
+                        Click="ExportToastOpen_Click"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Padding="8,6"
+                        AutomationProperties.Name="開啟剛剛匯出的檔案"
+                        ToolTipService.ToolTip="點擊開啟匯出的檔案">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon FontSize="14" Glyph="&#xE8E5;" />
+                            <TextBlock x:Name="ExportToastText" VerticalAlignment="Center" Text="已匯出圖片，點擊開啟檔案" />
+                        </StackPanel>
+                    </Button>
+                    <Button
+                        Click="ExportToastClose_Click"
+                        Style="{StaticResource CommandButtonStyle}"
+                        ToolTipService.ToolTip="關閉"
+                        AutomationProperties.Name="關閉匯出提示">
                         <FontIcon FontSize="12" Glyph="&#xE711;" />
                     </Button>
                 </StackPanel>

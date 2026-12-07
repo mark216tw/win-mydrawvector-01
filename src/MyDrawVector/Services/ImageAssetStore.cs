@@ -32,8 +32,12 @@ public sealed class ImageAssetStore
             return existing.Info;
         }
 
-        var (width, height) = await GetDimensionsAsync(data);
-        var bitmap = await CreateBitmapAsync(data);
+        using var stream = await CreateStreamAsync(data);
+        var decoder = await BitmapDecoder.CreateAsync(stream);
+        var (width, height) = ((int)decoder.PixelWidth, (int)decoder.PixelHeight);
+        stream.Seek(0);
+        var bitmap = new BitmapImage();
+        await bitmap.SetSourceAsync(stream);
         var normalizedExtension = NormalizeExtension(extension);
         var fileName = $"{id}{normalizedExtension}";
         _ = originalFileName;
@@ -61,6 +65,21 @@ public sealed class ImageAssetStore
         _images[info.Id] = new StoredImage(info, data, bitmap);
     }
 
+    public void Clear()
+    {
+        _images.Clear();
+    }
+
+    public void PruneUnused(IEnumerable<string> usedIds)
+    {
+        var keep = usedIds as ISet<string> ?? new HashSet<string>(usedIds, StringComparer.OrdinalIgnoreCase);
+        var toRemove = _images.Keys.Where(id => !keep.Contains(id)).ToList();
+        foreach (var id in toRemove)
+        {
+            _images.Remove(id);
+        }
+    }
+
     public static string NormalizeExtension(string? extension)
     {
         var value = (extension ?? string.Empty).Trim().ToLowerInvariant();
@@ -78,13 +97,6 @@ public sealed class ImageAssetStore
             ".gif" => ".gif",
             _ => ".png",
         };
-    }
-
-    private static async Task<(int Width, int Height)> GetDimensionsAsync(byte[] data)
-    {
-        using var stream = await CreateStreamAsync(data);
-        var decoder = await BitmapDecoder.CreateAsync(stream);
-        return ((int)decoder.PixelWidth, (int)decoder.PixelHeight);
     }
 
     private static async Task<BitmapImage> CreateBitmapAsync(byte[] data)

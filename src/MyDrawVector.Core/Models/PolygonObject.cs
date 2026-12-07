@@ -20,6 +20,21 @@ public sealed class PolygonObject : SceneObject
 
     public double Smoothness { get; set; } = 0.5;
 
+    public override RectD WorldBounds
+    {
+        get
+        {
+            if (Vertices.Count == 0)
+            {
+                return Transform.GetBounds();
+            }
+
+            var segments = PolygonGeometry.BuildSegments(this);
+            var polyline = PolygonGeometry.FlattenSegments(segments);
+            return BoundsFromLocalPoints(polyline);
+        }
+    }
+
     public override bool ContainsLocal(PointD local)
     {
         if (Vertices.Count < 3 || Transform.Width <= 0 || Transform.Height <= 0)

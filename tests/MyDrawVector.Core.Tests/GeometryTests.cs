@@ -1,3 +1,4 @@
+using MyDrawVector.Core.Export;
 using MyDrawVector.Core.Geometry;
 using MyDrawVector.Core.Models;
 using Xunit;
@@ -135,5 +136,89 @@ public sealed class GeometryTests
     public void GridSnap_RespectsThreshold(double value, double grid, double threshold, double expected)
     {
         Assert.Equal(expected, GridSnap.Snap(value, grid, threshold), 4);
+    }
+
+    [Theory]
+    [InlineData(ShapeKind.Triangle)]
+    [InlineData(ShapeKind.Diamond)]
+    [InlineData(ShapeKind.Pentagon)]
+    [InlineData(ShapeKind.Hexagon)]
+    [InlineData(ShapeKind.Star)]
+    [InlineData(ShapeKind.SpeechBubble)]
+    public void BuildShapePoints_FillsAndCentersWithinTransformBounds(ShapeKind kind)
+    {
+        var shape = new ShapeObject
+        {
+            Kind = kind,
+            Transform = new ObjectTransform
+            {
+                CenterX = 100,
+                CenterY = 100,
+                Width = 160,
+                Height = 120,
+            },
+        };
+
+        var points = ExportGeometry.BuildShapePoints(shape);
+
+        Assert.NotEmpty(points);
+        Assert.Equal(0, points.Min(p => p.X), 4);
+        Assert.Equal(160, points.Max(p => p.X), 4);
+        Assert.Equal(0, points.Min(p => p.Y), 4);
+        Assert.Equal(120, points.Max(p => p.Y), 4);
+    }
+
+    [Fact]
+    public void WorldBounds_RotatedEllipse_MatchesExactVisualExtents()
+    {
+        var ellipse = new ShapeObject
+        {
+            Kind = ShapeKind.Ellipse,
+            Transform = new ObjectTransform
+            {
+                CenterX = 200,
+                CenterY = 150,
+                Width = 100,
+                Height = 100,
+                Rotation = 45,
+            },
+        };
+
+        var bounds = ellipse.WorldBounds;
+
+        Assert.Equal(150, bounds.X, 3);
+        Assert.Equal(100, bounds.Y, 3);
+        Assert.Equal(100, bounds.Width, 3);
+        Assert.Equal(100, bounds.Height, 3);
+    }
+
+    [Fact]
+    public void WorldBounds_RotatedRightTrianglePolygon_IgnoresEmptyTransformCorner()
+    {
+        var polygon = new PolygonObject
+        {
+            Vertices =
+            [
+                new PolygonVertex { X = 0, Y = 0 },
+                new PolygonVertex { X = 1, Y = 0 },
+                new PolygonVertex { X = 0, Y = 1 },
+            ],
+            Transform = new ObjectTransform
+            {
+                CenterX = 100,
+                CenterY = 100,
+                Width = 100,
+                Height = 100,
+                Rotation = 45,
+            },
+        };
+
+        var bounds = polygon.WorldBounds;
+        var expectedTop = 100 - (50 * Math.Sqrt(2));
+
+        Assert.Equal(100, bounds.CenterX, 3);
+        Assert.Equal(expectedTop, bounds.Y, 3);
+        Assert.Equal(100, bounds.Bottom, 3);
+        Assert.True(bounds.Height < polygon.Transform.GetBounds().Height - 40);
     }
 }

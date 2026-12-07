@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using MyDrawVector.Core.Editing;
 using MyDrawVector.Core.Geometry;
 using MyDrawVector.Core.History;
 using MyDrawVector.Core.Models;
@@ -25,6 +26,8 @@ public sealed partial class EditorViewModel : ObservableObject
     private string _statusText = "就緒";
     private bool _isDirty;
     private string? _currentFilePath;
+    private int _selectionUpdateDepth;
+    private bool _selectionDirty;
 
     public string StatusText
     {
@@ -51,11 +54,42 @@ public sealed partial class EditorViewModel : ObservableObject
         SyncCurrentLayer();
         Selection.CollectionChanged += (_, _) =>
         {
-            OnPropertyChanged(nameof(PrimarySelection));
-            OnPropertyChanged(nameof(HasSelection));
-            OnPropertyChanged(nameof(SelectionSummary));
-            SelectionChanged?.Invoke(this, EventArgs.Empty);
+            if (_selectionUpdateDepth > 0)
+            {
+                _selectionDirty = true;
+                return;
+            }
+
+            RaiseSelectionChanged();
         };
+    }
+
+    private void RaiseSelectionChanged()
+    {
+        OnPropertyChanged(nameof(PrimarySelection));
+        OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(CanGroupSelection));
+        OnPropertyChanged(nameof(CanUngroupSelection));
+        OnPropertyChanged(nameof(SelectionSummary));
+        SelectionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void BatchSelectionUpdate(Action update)
+    {
+        _selectionUpdateDepth++;
+        try
+        {
+            update();
+        }
+        finally
+        {
+            _selectionUpdateDepth--;
+            if (_selectionUpdateDepth == 0 && _selectionDirty)
+            {
+                _selectionDirty = false;
+                RaiseSelectionChanged();
+            }
+        }
     }
 
     public string? CurrentLayerId { get; private set; }
@@ -80,6 +114,10 @@ public sealed partial class EditorViewModel : ObservableObject
 
     public bool HasSelection => Selection.Count > 0;
 
+    public bool CanGroupSelection => GroupService.CanGroup(Selection);
+
+    public bool CanUngroupSelection => GroupService.CanUngroup(Selection);
+
     public string SelectionSummary
     {
         get
@@ -87,6 +125,12 @@ public sealed partial class EditorViewModel : ObservableObject
             if (Selection.Count == 0)
             {
                 return "未選取物件";
+            }
+
+            if (GroupService.GetSingleGroupId(Selection) is { } groupId)
+            {
+                var groupName = GroupService.GetGroupDisplayName(_document, groupId);
+                return $"{groupName}（{Selection.Count} 個物件）";
             }
 
             return Selection.Count == 1
@@ -200,14 +244,17 @@ public sealed partial class EditorViewModel : ObservableObject
             OnPropertyChanged(nameof(CurrentLayerObjectCount));
         }
 
-        Selection.Clear();
-        foreach (var id in snapshot.ObjectIds)
+        BatchSelectionUpdate(() =>
         {
-            if (_document.Objects.FirstOrDefault(item => item.Id == id) is { } restored)
+            Selection.Clear();
+            foreach (var id in snapshot.ObjectIds)
             {
-                Selection.Add(restored);
+                if (_document.Objects.FirstOrDefault(item => item.Id == id) is { } restored)
+                {
+                    Selection.Add(restored);
+                }
             }
-        }
+        });
     }
 
     public void AddObject(SceneObject sceneObject, bool select = true)
@@ -246,6 +293,7 @@ public sealed partial class EditorViewModel : ObservableObject
         }
 
         Selection.Clear();
+        GroupService.NormalizeGroups(_document);
         _document.NormalizeZIndexes();
         MarkDirty();
     }
@@ -263,6 +311,7 @@ public sealed partial class EditorViewModel : ObservableObject
         }
 
         var clones = CloneSelection();
+        GroupService.RemapGroupIds(_document, clones);
         var clonePolygons = clones.OfType<PolygonObject>().ToList();
         VertexJointService.ApplyJointIdMap(clonePolygons, VertexJointService.CreateJointIdMap(clonePolygons));
         foreach (var clone in clones)
@@ -276,11 +325,14 @@ public sealed partial class EditorViewModel : ObservableObject
             _document.Objects.Add(clone);
         }
 
-        Selection.Clear();
-        foreach (var clone in clones)
+        BatchSelectionUpdate(() =>
         {
-            Selection.Add(clone);
-        }
+            Selection.Clear();
+            foreach (var clone in clones)
+            {
+                Selection.Add(clone);
+            }
+        });
 
         MarkDirty();
     }
@@ -313,11 +365,15 @@ public sealed partial class EditorViewModel : ObservableObject
             pasted.Add(clone);
         }
 
-        Selection.Clear();
-        foreach (var item in pasted)
+        GroupService.RemapGroupIds(_document, pasted);
+        BatchSelectionUpdate(() =>
         {
-            Selection.Add(item);
-        }
+            Selection.Clear();
+            foreach (var item in pasted)
+            {
+                Selection.Add(item);
+            }
+        });
 
         MarkDirty();
     }
@@ -326,16 +382,16 @@ public sealed partial class EditorViewModel : ObservableObject
     {
         foreach (var layer in SelectedLayers())
         {
-            var ordered = _document.ObjectsInLayer(layer.Id).ToList();
-            for (var i = ordered.Count - 2; i >= 0; i--)
+            var units = BuildLayerUnits(layer.Id);
+            for (var i = units.Count - 2; i >= 0; i--)
             {
-                if (Selection.Contains(ordered[i]) && !Selection.Contains(ordered[i + 1]))
+                if (IsUnitSelected(units[i]) && !IsUnitSelected(units[i + 1]))
                 {
-                    (ordered[i], ordered[i + 1]) = (ordered[i + 1], ordered[i]);
+                    (units[i], units[i + 1]) = (units[i + 1], units[i]);
                 }
             }
 
-            ApplyLayerZOrder(ordered);
+            ApplyLayerZOrder(units.SelectMany(u => u).ToList());
         }
 
         _document.NormalizeZIndexes();
@@ -346,16 +402,16 @@ public sealed partial class EditorViewModel : ObservableObject
     {
         foreach (var layer in SelectedLayers())
         {
-            var ordered = _document.ObjectsInLayer(layer.Id).ToList();
-            for (var i = 1; i < ordered.Count; i++)
+            var units = BuildLayerUnits(layer.Id);
+            for (var i = 1; i < units.Count; i++)
             {
-                if (Selection.Contains(ordered[i]) && !Selection.Contains(ordered[i - 1]))
+                if (IsUnitSelected(units[i]) && !IsUnitSelected(units[i - 1]))
                 {
-                    (ordered[i], ordered[i - 1]) = (ordered[i - 1], ordered[i]);
+                    (units[i], units[i - 1]) = (units[i - 1], units[i]);
                 }
             }
 
-            ApplyLayerZOrder(ordered);
+            ApplyLayerZOrder(units.SelectMany(u => u).ToList());
         }
 
         _document.NormalizeZIndexes();
@@ -366,9 +422,11 @@ public sealed partial class EditorViewModel : ObservableObject
     {
         foreach (var layer in SelectedLayers())
         {
-            var ordered = _document.ObjectsInLayer(layer.Id)
-                .Where(o => !Selection.Contains(o))
-                .Concat(Selection.Where(o => o.LayerId == layer.Id))
+            var units = BuildLayerUnits(layer.Id);
+            var ordered = units
+                .Where(u => !IsUnitSelected(u))
+                .Concat(units.Where(IsUnitSelected))
+                .SelectMany(u => u)
                 .ToList();
             ApplyLayerZOrder(ordered);
         }
@@ -381,14 +439,50 @@ public sealed partial class EditorViewModel : ObservableObject
     {
         foreach (var layer in SelectedLayers())
         {
-            var ordered = Selection.Where(o => o.LayerId == layer.Id)
-                .Concat(_document.ObjectsInLayer(layer.Id).Where(o => !Selection.Contains(o)))
+            var units = BuildLayerUnits(layer.Id);
+            var ordered = units
+                .Where(IsUnitSelected)
+                .Concat(units.Where(u => !IsUnitSelected(u)))
+                .SelectMany(u => u)
                 .ToList();
             ApplyLayerZOrder(ordered);
         }
 
         _document.NormalizeZIndexes();
         MarkDirty();
+    }
+
+    private List<List<SceneObject>> BuildLayerUnits(string layerId)
+    {
+        var ordered = _document.ObjectsInLayer(layerId).ToList();
+        var units = new List<List<SceneObject>>();
+        var groupBuckets = new Dictionary<string, List<SceneObject>>(StringComparer.Ordinal);
+
+        foreach (var item in ordered)
+        {
+            var groupId = item.OutermostGroupId;
+            if (string.IsNullOrWhiteSpace(groupId))
+            {
+                units.Add([item]);
+                continue;
+            }
+
+            if (!groupBuckets.TryGetValue(groupId, out var bucket))
+            {
+                bucket = [];
+                groupBuckets[groupId] = bucket;
+                units.Add(bucket);
+            }
+
+            bucket.Add(item);
+        }
+
+        return units;
+    }
+
+    private bool IsUnitSelected(List<SceneObject> unit)
+    {
+        return unit.Any(Selection.Contains);
     }
 
     private IEnumerable<Layer> SelectedLayers()
@@ -470,6 +564,7 @@ public sealed partial class EditorViewModel : ObservableObject
         var index = ordered.IndexOf(layer);
         _document.Objects.RemoveAll(o => o.LayerId == layer.Id);
         _document.Layers.Remove(layer);
+        GroupService.NormalizeGroups(_document);
         _document.NormalizeLayerOrders();
         _document.NormalizeZIndexes();
         Selection.Clear();
@@ -558,39 +653,91 @@ public sealed partial class EditorViewModel : ObservableObject
             return;
         }
 
-        var reference = Selection.Count == 1
+        var units = BuildSelectionUnits();
+        var reference = units.Count == 1
             ? new RectD(0, 0, _document.Canvas.Width, _document.Canvas.Height)
             : GetSelectionBounds();
 
         var movedPolygons = Selection.OfType<PolygonObject>().ToList();
-        foreach (var item in Selection)
+        foreach (var unit in units)
         {
-            var bounds = item.WorldBounds;
+            var bounds = ComputeBounds(unit);
+            var dx = 0.0;
+            var dy = 0.0;
             switch (kind)
             {
                 case AlignKind.Left:
-                    item.Transform.CenterX += reference.X - bounds.X;
+                    dx = reference.X - bounds.X;
                     break;
                 case AlignKind.CenterX:
-                    item.Transform.CenterX += reference.CenterX - bounds.CenterX;
+                    dx = reference.CenterX - bounds.CenterX;
                     break;
                 case AlignKind.Right:
-                    item.Transform.CenterX += reference.Right - bounds.Right;
+                    dx = reference.Right - bounds.Right;
                     break;
                 case AlignKind.Top:
-                    item.Transform.CenterY += reference.Y - bounds.Y;
+                    dy = reference.Y - bounds.Y;
                     break;
                 case AlignKind.CenterY:
-                    item.Transform.CenterY += reference.CenterY - bounds.CenterY;
+                    dy = reference.CenterY - bounds.CenterY;
                     break;
                 case AlignKind.Bottom:
-                    item.Transform.CenterY += reference.Bottom - bounds.Bottom;
+                    dy = reference.Bottom - bounds.Bottom;
                     break;
+            }
+
+            if (dx == 0 && dy == 0)
+            {
+                continue;
+            }
+
+            foreach (var item in unit)
+            {
+                item.Transform.CenterX += dx;
+                item.Transform.CenterY += dy;
             }
         }
 
         VertexJointService.TranslateJointPartners(_document, movedPolygons);
         MarkDirty();
+    }
+
+    private List<List<SceneObject>> BuildSelectionUnits()
+    {
+        var units = new List<List<SceneObject>>();
+        var groupBuckets = new Dictionary<string, List<SceneObject>>(StringComparer.Ordinal);
+        foreach (var item in Selection)
+        {
+            var groupId = item.OutermostGroupId;
+            if (string.IsNullOrWhiteSpace(groupId))
+            {
+                units.Add([item]);
+                continue;
+            }
+
+            if (!groupBuckets.TryGetValue(groupId, out var bucket))
+            {
+                bucket = [];
+                groupBuckets[groupId] = bucket;
+                units.Add(bucket);
+            }
+
+            bucket.Add(item);
+        }
+
+        return units;
+    }
+
+    private static RectD ComputeBounds(IReadOnlyList<SceneObject> items)
+    {
+        var visible = items.Where(o => o.IsVisible).ToList();
+        var targets = visible.Count > 0 ? visible : items;
+        var bounds = targets.Select(o => o.WorldBounds).ToList();
+        var minX = bounds.Min(b => b.X);
+        var minY = bounds.Min(b => b.Y);
+        var maxX = bounds.Max(b => b.Right);
+        var maxY = bounds.Max(b => b.Bottom);
+        return new RectD(minX, minY, maxX - minX, maxY - minY);
     }
 
     public RectD GetSelectionBounds()
@@ -600,12 +747,146 @@ public sealed partial class EditorViewModel : ObservableObject
             return new RectD(0, 0, 0, 0);
         }
 
-        var bounds = Selection.Select(o => o.WorldBounds).ToList();
-        var minX = bounds.Min(b => b.X);
-        var minY = bounds.Min(b => b.Y);
-        var maxX = bounds.Max(b => b.Right);
-        var maxY = bounds.Max(b => b.Bottom);
-        return new RectD(minX, minY, maxX - minX, maxY - minY);
+        return ComputeBounds(Selection);
+    }
+
+    public bool GroupSelection()
+    {
+        var result = GroupService.Group(_document, Selection, CurrentLayer.Id);
+        if (result is null)
+        {
+            return false;
+        }
+
+        var (groupId, members) = result.Value;
+        var targetLayer = _document.FindLayer(members[0].LayerId);
+        if (targetLayer is not null)
+        {
+            SetCurrentLayer(targetLayer);
+        }
+
+        var selectable = GroupService.GetAllGroupMembers(_document, groupId)
+            .Where(item => item.IsVisible && !item.IsLocked)
+            .ToList();
+        BatchSelectionUpdate(() =>
+        {
+            Selection.Clear();
+            foreach (var item in selectable)
+            {
+                Selection.Add(item);
+            }
+        });
+
+        OnPropertyChanged(nameof(SelectionSummary));
+        OnPropertyChanged(nameof(CanGroupSelection));
+        OnPropertyChanged(nameof(CanUngroupSelection));
+        OnPropertyChanged(nameof(CurrentLayerObjectCount));
+        MarkDirty();
+        return true;
+    }
+
+    public bool UngroupSelection()
+    {
+        if (!GroupService.Ungroup(_document, Selection))
+        {
+            return false;
+        }
+
+        OnPropertyChanged(nameof(SelectionSummary));
+        OnPropertyChanged(nameof(CanGroupSelection));
+        OnPropertyChanged(nameof(CanUngroupSelection));
+        MarkDirty();
+        return true;
+    }
+
+    public void SelectGroup(string groupId)
+    {
+        var members = GroupService.GetAllGroupMembers(_document, groupId)
+            .Where(item =>
+            {
+                var layer = _document.FindLayer(item.LayerId);
+                return item.IsVisible && !item.IsLocked && layer is not null && layer.IsVisible && !layer.IsLocked;
+            })
+            .ToList();
+
+        BatchSelectionUpdate(() =>
+        {
+            Selection.Clear();
+            foreach (var member in members)
+            {
+                Selection.Add(member);
+            }
+        });
+    }
+
+    public void ToggleGroupVisibility(string groupId)
+    {
+        var members = GroupService.GetAllGroupMembers(_document, groupId);
+        if (members.Count == 0)
+        {
+            return;
+        }
+
+        var nextVisible = !members.Any(m => m.IsVisible);
+        foreach (var member in members)
+        {
+            member.IsVisible = nextVisible;
+        }
+
+        if (!nextVisible)
+        {
+            BatchSelectionUpdate(() =>
+            {
+                foreach (var member in members)
+                {
+                    Selection.Remove(member);
+                }
+            });
+        }
+
+        MarkDirty();
+    }
+
+    public void ToggleGroupLock(string groupId)
+    {
+        var members = GroupService.GetAllGroupMembers(_document, groupId);
+        if (members.Count == 0)
+        {
+            return;
+        }
+
+        var nextLocked = !members.All(m => m.IsLocked);
+        foreach (var member in members)
+        {
+            member.IsLocked = nextLocked;
+        }
+
+        if (nextLocked)
+        {
+            BatchSelectionUpdate(() =>
+            {
+                foreach (var member in members)
+                {
+                    Selection.Remove(member);
+                }
+            });
+        }
+
+        MarkDirty();
+    }
+
+    public bool RenameGroup(string groupId, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return false;
+        }
+
+        var info = _document.GetOrCreateGroup(groupId);
+        info.Name = name.Trim();
+        OnPropertyChanged(nameof(SelectionSummary));
+        MarkDirty();
+        return true;
     }
 
     public void Select(SceneObject? sceneObject, bool additive)
@@ -620,31 +901,51 @@ public sealed partial class EditorViewModel : ObservableObject
             return;
         }
 
-        if (additive)
+        var members = GroupService.GetSelectableGroupMembers(_document, sceneObject);
+        BatchSelectionUpdate(() =>
         {
-            if (Selection.Contains(sceneObject))
+            if (additive)
             {
-                Selection.Remove(sceneObject);
-            }
-            else
-            {
-                Selection.Add(sceneObject);
+                if (Selection.Contains(sceneObject))
+                {
+                    foreach (var member in members)
+                    {
+                        Selection.Remove(member);
+                    }
+                }
+                else
+                {
+                    foreach (var member in members)
+                    {
+                        if (!Selection.Contains(member))
+                        {
+                            Selection.Add(member);
+                        }
+                    }
+                }
+
+                return;
             }
 
-            return;
-        }
-
-        Selection.Clear();
-        Selection.Add(sceneObject);
+            Selection.Clear();
+            foreach (var member in members)
+            {
+                Selection.Add(member);
+            }
+        });
     }
 
     public void SelectMany(IEnumerable<SceneObject> objects)
     {
-        Selection.Clear();
-        foreach (var item in objects)
+        var expanded = GroupService.ExpandSelectionToGroups(_document, objects);
+        BatchSelectionUpdate(() =>
         {
-            Selection.Add(item);
-        }
+            Selection.Clear();
+            foreach (var item in expanded)
+            {
+                Selection.Add(item);
+            }
+        });
     }
 
     public void ClearSelection()

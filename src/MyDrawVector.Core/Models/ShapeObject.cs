@@ -1,3 +1,6 @@
+using MyDrawVector.Core.Export;
+using MyDrawVector.Core.Geometry;
+
 namespace MyDrawVector.Core.Models;
 
 public sealed class ShapeObject : SceneObject
@@ -17,6 +20,35 @@ public sealed class ShapeObject : SceneObject
     public bool IsFilled { get; set; } = true;
 
     public bool IsStroked { get; set; } = true;
+
+    public override RectD WorldBounds
+    {
+        get
+        {
+            switch (Kind)
+            {
+                case ShapeKind.Rectangle:
+                case ShapeKind.RoundedRectangle:
+                    return Transform.GetBounds();
+                case ShapeKind.Ellipse:
+                    {
+                        var a = Transform.Width / 2;
+                        var b = Transform.Height / 2;
+                        var rad = Transform.Rotation * Math.PI / 180.0;
+                        var cos = Math.Cos(rad);
+                        var sin = Math.Sin(rad);
+                        var halfW = Math.Sqrt((a * cos * a * cos) + (b * sin * b * sin));
+                        var halfH = Math.Sqrt((a * sin * a * sin) + (b * cos * b * cos));
+                        return new RectD(Transform.CenterX - halfW, Transform.CenterY - halfH, halfW * 2, halfH * 2);
+                    }
+                case ShapeKind.Line:
+                case ShapeKind.Arrow:
+                    return BoundsFromLocalPoints(ExportGeometry.BuildLinePoints(this));
+                default:
+                    return BoundsFromLocalPoints(ExportGeometry.BuildShapePoints(this));
+            }
+        }
+    }
 
     public override bool ContainsLocal(PointD local)
     {

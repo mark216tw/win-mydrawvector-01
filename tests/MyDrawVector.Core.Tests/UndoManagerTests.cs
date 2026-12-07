@@ -96,4 +96,17 @@ public sealed class UndoManagerTests
         Assert.Equal(1, history.UndoCount);
         Assert.Equal("state-2", history.Undo("current"));
     }
+
+    [Fact]
+    public void UndoRedo_PreservesLargeUnicodePayload()
+    {
+        var history = new UndoManager();
+        var payload = string.Concat(Enumerable.Repeat("{\"name\":\"向量圖形測試\",\"points\":[1.25,2.5,3.75]}", 200));
+
+        history.Push(payload);
+        var restored = history.Undo("after");
+
+        Assert.Equal(payload, restored);
+        Assert.Equal("after", history.Redo(payload));
+    }
 }

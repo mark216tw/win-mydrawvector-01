@@ -87,6 +87,20 @@ public sealed class ObjectTransform
         Height = Math.Max(0, Height * scaleY);
     }
 
+    public void FlipHorizontalAround(double pivotX)
+    {
+        CenterX = (2 * pivotX) - CenterX;
+        FlipH = !FlipH;
+        Rotation = NormalizeAngle(-Rotation);
+    }
+
+    public void FlipVerticalAround(double pivotY)
+    {
+        CenterY = (2 * pivotY) - CenterY;
+        FlipV = !FlipV;
+        Rotation = NormalizeAngle(-Rotation);
+    }
+
     public static double NormalizeAngle(double degrees)
     {
         var normalized = degrees % 360;

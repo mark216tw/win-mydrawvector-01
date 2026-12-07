@@ -60,6 +60,12 @@ public sealed partial class NumericField : UserControl
         }
     }
 
+    public string PlaceholderText
+    {
+        get => InputBox.PlaceholderText;
+        set => InputBox.PlaceholderText = value;
+    }
+
     public void ClearText()
     {
         InputBox.Text = string.Empty;
@@ -98,7 +104,7 @@ public sealed partial class NumericField : UserControl
         }
 
         var next = Clamp(value);
-        var changed = Math.Abs(next - _value) > 0.000001;
+        var changed = double.IsNaN(_value) || Math.Abs(next - _value) > 0.000001;
         _value = next;
         UpdateText();
         if (changed)
@@ -112,7 +118,7 @@ public sealed partial class NumericField : UserControl
         var basis = TryRead(out var typed) && !double.IsNaN(typed) ? typed : _value;
         if (double.IsNaN(basis))
         {
-            basis = 0;
+            basis = double.IsFinite(_minimum) ? _minimum : 0;
         }
 
         var next = Clamp(basis + delta);

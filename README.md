@@ -74,8 +74,8 @@ MyDrawVector 是一套以文件為中心、完全離線的向量繪圖工具。�
 ## 下載與執行
 
 1. 前往 [Releases](https://github.com/mark216tw/win-mydrawvector-01/releases/latest) 下載：
-   - `MyDrawVector-1.7.0-portable-win-x64.zip`
-   - `MyDrawVector-1.7.0-portable-win-arm64.zip`
+   - `MyDrawVector-1.17.4-portable-win-x64.zip`
+   - `MyDrawVector-1.17.4-portable-win-arm64.zip`
 2. 解壓縮到任意資料夾。
 3. 安裝對應架構的 .NET 10 Desktop Runtime 與 Windows App SDK 2.6.5 Runtime。
 4. 執行資料夾內的 `MyDrawVector.exe`。

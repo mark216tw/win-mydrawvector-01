@@ -1,4 +1,5 @@
-﻿using System.Numerics;
+﻿using System.Diagnostics;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Extensions.Logging;
@@ -14,9 +15,11 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
+using MyDrawVector.Core.Editing;
 using MyDrawVector.Core.Export;
 using MyDrawVector.Core.Geometry;
 using MyDrawVector.Core.Models;
+using MyDrawVector.Core.Serialization;
 using MyDrawVector.Controls;
 using MyDrawVector.Helpers;
 using MyDrawVector.Services;
@@ -124,6 +127,9 @@ public sealed partial class MainWindow : Window
     private readonly AppWindow _appWindow;
     private readonly DispatcherTimer _autosaveTimer;
     private readonly DispatcherTimer _deleteToastTimer;
+    private readonly DispatcherTimer _exportToastTimer;
+    private string? _lastExportedFilePath;
+    private readonly CanvasOverlayRenderer _overlayRenderer = new();
     private readonly Dictionary<string, FrameworkElement> _visuals = new(StringComparer.Ordinal);
     private readonly Dictionary<EditorTool, ToggleButton> _toolButtons = new();
     private readonly Dictionary<string, Button> _canvasBackgroundButtons = new(StringComparer.Ordinal);
@@ -177,6 +183,8 @@ public sealed partial class MainWindow : Window
     private SceneObject? _dragObject;
     private bool _isGroupTransform;
     private RectD _groupStartBounds;
+    private double _groupStartRotation;
+    private GroupScaleSession? _groupScaleSession;
     private JointTranslationSession? _jointTranslationSession;
     private bool _jointsBrokenForTransform;
     private int _hoveredHandleIndex = -1;
@@ -228,6 +236,8 @@ public sealed partial class MainWindow : Window
         _autosaveTimer.Tick += AutosaveTimer_Tick;
         _deleteToastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
         _deleteToastTimer.Tick += (_, _) => HideDeleteToast();
+        _exportToastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+        _exportToastTimer.Tick += (_, _) => HideExportToast();
         InitializeWindow();
         InitializeEvents();
 
@@ -719,6 +729,12 @@ public sealed partial class MainWindow : Window
 
         var document = _viewModel.Document;
         UpdatePage(document);
+        var layersById = new Dictionary<string, Layer>(document.Layers.Count, StringComparer.Ordinal);
+        foreach (var layer in document.Layers)
+        {
+            layersById[layer.Id] = layer;
+        }
+
         var liveIds = new HashSet<string>(StringComparer.Ordinal);
         var visualIndex = 0;
         foreach (var item in document.OrderedObjects())
@@ -726,8 +742,8 @@ public sealed partial class MainWindow : Window
             liveIds.Add(item.Id);
             var visual = GetOrCreateVisual(item);
             UpdateVisual(visual, item);
-            var layer = document.FindLayer(item.LayerId);
-            visual.Visibility = item.IsVisible && (layer?.IsVisible ?? true)
+            var layerVisible = !layersById.TryGetValue(item.LayerId, out var layer) || layer.IsVisible;
+            visual.Visibility = item.IsVisible && layerVisible
                 ? Visibility.Visible
                 : Visibility.Collapsed;
             Canvas.SetZIndex(visual, visualIndex++);
@@ -798,23 +814,41 @@ public sealed partial class MainWindow : Window
         const double Square = 40;
         var light = new SolidColorBrush(CanvasBackgroundPalette.CheckerLightColor);
         var dark = new SolidColorBrush(CanvasBackgroundPalette.CheckerDarkColor);
+        CheckerCanvas.Children.Add(new Rectangle
+        {
+            Width = width,
+            Height = height,
+            Fill = light,
+            IsHitTestVisible = false,
+        });
+
+        var darkGeometry = new PathGeometry();
         for (var y = 0.0; y < height; y += Square)
         {
-            for (var x = 0.0; x < width; x += Square)
+            var yEnd = Math.Min(y + Square, height);
+            var row = (int)(y / Square);
+            for (var x = (row % 2 == 0 ? Square : 0.0); x < width; x += Square * 2)
             {
-                var isDark = ((int)(x / Square) + (int)(y / Square)) % 2 == 1;
-                var square = new Rectangle
+                var xEnd = Math.Min(x + Square, width);
+                var figure = new PathFigure
                 {
-                    Width = Square,
-                    Height = Square,
-                    Fill = isDark ? dark : light,
-                    IsHitTestVisible = false,
+                    StartPoint = new Point(x, y),
+                    IsClosed = true,
+                    IsFilled = true,
                 };
-                Canvas.SetLeft(square, x);
-                Canvas.SetTop(square, y);
-                CheckerCanvas.Children.Add(square);
+                figure.Segments.Add(new LineSegment { Point = new Point(xEnd, y) });
+                figure.Segments.Add(new LineSegment { Point = new Point(xEnd, yEnd) });
+                figure.Segments.Add(new LineSegment { Point = new Point(x, yEnd) });
+                darkGeometry.Figures.Add(figure);
             }
         }
+
+        CheckerCanvas.Children.Add(new XamlPath
+        {
+            Data = darkGeometry,
+            Fill = dark,
+            IsHitTestVisible = false,
+        });
     }
 
     private void UpdateGrid(double width, double height)
@@ -841,34 +875,54 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var minorBrush = new SolidColorBrush(Color.FromArgb(26, 96, 96, 96));
-        var majorBrush = new SolidColorBrush(Color.FromArgb(56, 96, 96, 96));
+        var minorGeometry = new PathGeometry();
+        var majorGeometry = new PathGeometry();
         for (var x = GridSize; x < width; x += GridSize)
         {
             var isMajor = Math.Abs(x % MajorGridSize) < 0.001;
-            GridCanvas.Children.Add(new Line
+            var target = isMajor ? majorGeometry : minorGeometry;
+            var figure = new PathFigure
             {
-                X1 = x,
-                Y1 = 0,
-                X2 = x,
-                Y2 = height,
-                Stroke = isMajor ? majorBrush : minorBrush,
-                StrokeThickness = isMajor ? 1.2 : 1,
-                IsHitTestVisible = false,
-            });
+                StartPoint = new Point(x, 0),
+                IsClosed = false,
+                IsFilled = false,
+            };
+            figure.Segments.Add(new LineSegment { Point = new Point(x, height) });
+            target.Figures.Add(figure);
         }
 
         for (var y = GridSize; y < height; y += GridSize)
         {
             var isMajor = Math.Abs(y % MajorGridSize) < 0.001;
-            GridCanvas.Children.Add(new Line
+            var target = isMajor ? majorGeometry : minorGeometry;
+            var figure = new PathFigure
             {
-                X1 = 0,
-                Y1 = y,
-                X2 = width,
-                Y2 = y,
-                Stroke = isMajor ? majorBrush : minorBrush,
-                StrokeThickness = isMajor ? 1.2 : 1,
+                StartPoint = new Point(0, y),
+                IsClosed = false,
+                IsFilled = false,
+            };
+            figure.Segments.Add(new LineSegment { Point = new Point(width, y) });
+            target.Figures.Add(figure);
+        }
+
+        if (minorGeometry.Figures.Count > 0)
+        {
+            GridCanvas.Children.Add(new XamlPath
+            {
+                Data = minorGeometry,
+                Stroke = new SolidColorBrush(Color.FromArgb(26, 96, 96, 96)),
+                StrokeThickness = 1,
+                IsHitTestVisible = false,
+            });
+        }
+
+        if (majorGeometry.Figures.Count > 0)
+        {
+            GridCanvas.Children.Add(new XamlPath
+            {
+                Data = majorGeometry,
+                Stroke = new SolidColorBrush(Color.FromArgb(56, 96, 96, 96)),
+                StrokeThickness = 1.2,
                 IsHitTestVisible = false,
             });
         }
@@ -907,12 +961,17 @@ public sealed partial class MainWindow : Window
         };
     }
 
+    private static void UpdateVisualTransform(FrameworkElement visual, SceneObject item)
+    {
+        visual.RenderTransformOrigin = new Point(0, 0);
+        visual.RenderTransform = new MatrixTransform { Matrix = ToXamlMatrix(item.Transform.ToMatrix()) };
+    }
+
     private void UpdateVisual(FrameworkElement visual, SceneObject item)
     {
         visual.Opacity = Math.Clamp(item.Opacity, 0, 1);
         visual.Visibility = item.IsVisible ? Visibility.Visible : Visibility.Collapsed;
-        visual.RenderTransformOrigin = new Point(0, 0);
-        visual.RenderTransform = new MatrixTransform { Matrix = ToXamlMatrix(item.Transform.ToMatrix()) };
+        UpdateVisualTransform(visual, item);
 
         switch (item)
         {
@@ -1050,7 +1109,7 @@ public sealed partial class MainWindow : Window
         image.Height = model.Transform.Height;
         var asset = _assets.Find(model.AssetId);
         image.Source = asset?.Bitmap;
-        image.Opacity = asset is null ? 0.25 : 1;
+        image.Opacity = asset is null ? 0.25 : Math.Clamp(model.Opacity, 0, 1);
     }
 
     private void UpdateFreehandPath(XamlPath path, PathObject model)
@@ -1215,24 +1274,55 @@ public sealed partial class MainWindow : Window
 
     private static void AddRegularPolygon(List<Point> points, double width, double height, int count)
     {
-        var rx = width / 2;
-        var ry = height / 2;
+        var raw = new List<Point>(count);
         for (var i = 0; i < count; i++)
         {
             var angle = (-Math.PI / 2) + (i * 2 * Math.PI / count);
-            points.Add(new Point(rx + (rx * Math.Cos(angle)), ry + (ry * Math.Sin(angle))));
+            raw.Add(new Point(Math.Cos(angle), Math.Sin(angle)));
         }
+
+        AddNormalizedPoints(points, raw, width, height);
     }
 
     private static void AddStar(List<Point> points, double width, double height, int pointsCount)
     {
-        var rx = width / 2;
-        var ry = height / 2;
+        var raw = new List<Point>(pointsCount * 2);
         for (var i = 0; i < pointsCount * 2; i++)
         {
             var angle = (-Math.PI / 2) + (i * Math.PI / pointsCount);
             var factor = i % 2 == 0 ? 1.0 : 0.42;
-            points.Add(new Point(rx + (rx * factor * Math.Cos(angle)), ry + (ry * factor * Math.Sin(angle))));
+            raw.Add(new Point(factor * Math.Cos(angle), factor * Math.Sin(angle)));
+        }
+
+        AddNormalizedPoints(points, raw, width, height);
+    }
+
+    private static void AddNormalizedPoints(List<Point> target, List<Point> raw, double width, double height)
+    {
+        if (raw.Count == 0)
+        {
+            return;
+        }
+
+        var minX = raw[0].X;
+        var maxX = raw[0].X;
+        var minY = raw[0].Y;
+        var maxY = raw[0].Y;
+        for (var i = 1; i < raw.Count; i++)
+        {
+            minX = Math.Min(minX, raw[i].X);
+            maxX = Math.Max(maxX, raw[i].X);
+            minY = Math.Min(minY, raw[i].Y);
+            maxY = Math.Max(maxY, raw[i].Y);
+        }
+
+        var spanX = Math.Max(1e-6, maxX - minX);
+        var spanY = Math.Max(1e-6, maxY - minY);
+        foreach (var point in raw)
+        {
+            target.Add(new Point(
+                (point.X - minX) / spanX * width,
+                (point.Y - minY) / spanY * height));
         }
     }
 
@@ -1337,17 +1427,18 @@ public sealed partial class MainWindow : Window
 
     private void RenderOverlay()
     {
-        OverlayCanvas.Children.Clear();
         EnsureEditingPolygonStillValid();
 
         if (_isDrawingPolygon)
         {
+            OverlayCanvas.Children.Clear();
             RenderPolygonDraftOverlay();
             return;
         }
 
         if (_editingPolygon is not null)
         {
+            OverlayCanvas.Children.Clear();
             RenderPolygonEditOverlay(_editingPolygon);
             return;
         }
@@ -1355,58 +1446,24 @@ public sealed partial class MainWindow : Window
         var selection = _viewModel.Selection;
         if (selection.Count == 0)
         {
+            _overlayRenderer.Hide(OverlayCanvas);
             HideSelectionActions();
             return;
         }
 
-        var selectionBrush = new SolidColorBrush(Colors.DodgerBlue);
         if (selection.Count > 1)
         {
             var bounds = _viewModel.GetSelectionBounds();
-            var itemBrush = new SolidColorBrush(Color.FromArgb(150, 0, 120, 215));
-            foreach (var item in selection)
-            {
-                var itemOutline = new Polygon
-                {
-                    Stroke = itemBrush,
-                    StrokeThickness = 1,
-                    Fill = null,
-                    IsHitTestVisible = false,
-                };
-                foreach (var corner in item.Transform.GetWorldCorners())
-                {
-                    itemOutline.Points.Add(WorldToScreen(corner));
-                }
-
-                OverlayCanvas.Children.Add(itemOutline);
-            }
-
-            var topLeft = WorldToScreen(new PointD(bounds.X, bounds.Y));
-            var bottomRight = WorldToScreen(new PointD(bounds.Right, bounds.Bottom));
-            var outline = new Rectangle
-            {
-                Width = Math.Max(1, bottomRight.X - topLeft.X),
-                Height = Math.Max(1, bottomRight.Y - topLeft.Y),
-                Stroke = selectionBrush,
-                StrokeThickness = 1.5,
-                StrokeDashArray = new DoubleCollection { 4, 3 },
-                Fill = null,
-                IsHitTestVisible = false,
-            };
-            Canvas.SetLeft(outline, topLeft.X);
-            Canvas.SetTop(outline, topLeft.Y);
-            OverlayCanvas.Children.Add(outline);
-
-            var groupHandles = GetGroupHandleScreenPoints(bounds);
-            for (var i = 0; i < groupHandles.Length; i++)
-            {
-                AddHandleVisual(groupHandles[i], i == _hoveredHandleIndex);
-            }
-
-            var groupRotation = GetGroupRotationHandleScreenPoints(bounds);
-            AddRotationHandleVisual(groupRotation.Anchor, groupRotation.Handle, selectionBrush);
-
-            RenderMoveEdgeSnapPreview();
+            _overlayRenderer.RenderMultiSelection(
+                OverlayCanvas,
+                selection,
+                bounds,
+                WorldToScreen,
+                GetGroupHandleScreenPoints(bounds),
+                GetGroupRotationHandleScreenPoints(bounds),
+                _hoveredHandleIndex,
+                _moveEdgeSnapPreview,
+                showMemberOutlines: !GroupService.IsSingleGroup(selection));
             PositionSelectionActions();
             return;
         }
@@ -1415,94 +1472,31 @@ public sealed partial class MainWindow : Window
         var selectedLayer = _viewModel.Document.FindLayer(selected.LayerId);
         if (selected.IsLocked || !selected.IsVisible || selectedLayer is null || selectedLayer.IsLocked || !selectedLayer.IsVisible)
         {
+            _overlayRenderer.Hide(OverlayCanvas);
             HideSelectionActions();
             return;
         }
 
-        RenderSelectionTransformOverlay(selected);
-        RenderMoveEdgeSnapPreview();
+        _overlayRenderer.RenderSingleSelection(
+            OverlayCanvas,
+            selected,
+            WorldToScreen,
+            GetHandleScreenPoints(selected),
+            GetRotationHandleScreenPoints(selected),
+            _hoveredHandleIndex,
+            _moveEdgeSnapPreview);
         PositionSelectionActions();
-    }
-
-    private void RenderSelectionTransformOverlay(SceneObject selected)
-    {
-        var selectionBrush = new SolidColorBrush(Colors.DodgerBlue);
-        var corners = selected.Transform.GetWorldCorners().Select(WorldToScreen).ToList();
-        var polygon = new Polygon
-        {
-            Stroke = selectionBrush,
-            StrokeThickness = 1.5,
-            StrokeDashArray = new DoubleCollection { 4, 3 },
-            Fill = null,
-            IsHitTestVisible = false,
-        };
-        foreach (var point in corners)
-        {
-            polygon.Points.Add(point);
-        }
-
-        OverlayCanvas.Children.Add(polygon);
-
-        var handles = GetHandleScreenPoints(selected);
-        for (var i = 0; i < handles.Length; i++)
-        {
-            AddHandleVisual(handles[i], i == _hoveredHandleIndex);
-        }
-
-        var rotation = GetRotationHandleScreenPoints(selected);
-        if (rotation is not null)
-        {
-            AddRotationHandleVisual(rotation.Value.Anchor, rotation.Value.Handle, selectionBrush);
-        }
-    }
-
-    private void AddRotationHandleVisual(Point anchor, Point handle, Brush selectionBrush)
-    {
-        var rotationLine = new Line
-        {
-            X1 = anchor.X,
-            Y1 = anchor.Y,
-            X2 = handle.X,
-            Y2 = handle.Y,
-            Stroke = selectionBrush,
-            StrokeThickness = 1.5,
-            IsHitTestVisible = false,
-        };
-        OverlayCanvas.Children.Add(rotationLine);
-
-        var rotateHandle = new Ellipse
-        {
-            Width = 14,
-            Height = 14,
-            Fill = _hoveredHandleIndex == 8
-                ? selectionBrush
-                : new SolidColorBrush(Colors.White),
-            Stroke = selectionBrush,
-            StrokeThickness = 2,
-            IsHitTestVisible = false,
-        };
-        Canvas.SetLeft(rotateHandle, handle.X - 7);
-        Canvas.SetTop(rotateHandle, handle.Y - 7);
-        OverlayCanvas.Children.Add(rotateHandle);
-    }
-
-    private void RenderMoveEdgeSnapPreview()
-    {
-        if (_moveEdgeSnapPreview is PointD point)
-        {
-            RenderEdgeSnapMarker(point);
-        }
     }
 
     private void RenderEdgeSnapMarker(PointD world)
     {
         var screen = WorldToScreen(world);
-        var brush = new SolidColorBrush(Color.FromArgb(255, 240, 128, 0));
+        var brush = ColorHelper.Brush("#FFF08000");
         var ring = new Ellipse
         {
             Width = 16,
             Height = 16,
-            Fill = new SolidColorBrush(Color.FromArgb(48, 240, 128, 0)),
+            Fill = ColorHelper.Brush("#30F08000"),
             Stroke = brush,
             StrokeThickness = 2,
             IsHitTestVisible = false,
@@ -1545,10 +1539,9 @@ public sealed partial class MainWindow : Window
         }
 
         var multi = _viewModel.Selection.Count > 1;
-        var multiVisibility = multi ? Visibility.Collapsed : Visibility.Visible;
         ActionRotateButton.Visibility = Visibility.Visible;
-        ActionFlipHorizontalButton.Visibility = multiVisibility;
-        ActionFlipVerticalButton.Visibility = multiVisibility;
+        ActionFlipHorizontalButton.Visibility = Visibility.Visible;
+        ActionFlipVerticalButton.Visibility = Visibility.Visible;
 
         var bounds = _viewModel.GetSelectionBounds();
         var topLeft = WorldToScreen(new PointD(bounds.X, bounds.Y));
@@ -1587,26 +1580,6 @@ public sealed partial class MainWindow : Window
     private void HideSelectionActions()
     {
         SelectionActions.Visibility = Visibility.Collapsed;
-    }
-
-    private void AddHandleVisual(Point point, bool isHighlighted = false)
-    {
-        var handle = new Rectangle
-        {
-            Width = 9,
-            Height = 9,
-            RadiusX = 1,
-            RadiusY = 1,
-            Fill = isHighlighted
-                ? new SolidColorBrush(Colors.DodgerBlue)
-                : new SolidColorBrush(Colors.White),
-            Stroke = new SolidColorBrush(Colors.DodgerBlue),
-            StrokeThickness = 1.5,
-            IsHitTestVisible = false,
-        };
-        Canvas.SetLeft(handle, point.X - 4.5);
-        Canvas.SetTop(handle, point.Y - 4.5);
-        OverlayCanvas.Children.Add(handle);
     }
 
     private Point[] GetHandleScreenPoints(SceneObject item)
@@ -1835,7 +1808,7 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            if (hit is PolygonObject polygon && _tool == EditorTool.Select)
+            if (hit is PolygonObject polygon && polygon.OutermostGroupId is null && _tool == EditorTool.Select)
             {
                 EnterPolygonEditMode(polygon);
                 if (ReferenceEquals(_editingPolygon, polygon))
@@ -2100,6 +2073,7 @@ public sealed partial class MainWindow : Window
         _dragObject = null;
         _isGroupTransform = false;
         _groupStartBounds = default;
+        _groupScaleSession = null;
         _resizeHandle = -1;
         _jointTranslationSession = null;
         _jointsBrokenForTransform = false;
@@ -2189,7 +2163,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (hit is PolygonObject polygon)
+        if (hit is PolygonObject polygon && polygon.OutermostGroupId is null)
         {
             if (_viewModel.Document.FindLayer(polygon.LayerId) is { } layer)
             {
@@ -2277,6 +2251,7 @@ public sealed partial class MainWindow : Window
         _dragStartStates = _viewModel.Selection
             .Select(item => (item, item.Transform.Clone()))
             .ToList();
+        _groupScaleSession = handle == 8 ? null : GroupScaleSession.Create(_viewModel.Selection);
         _gestureBeforeJson = Core.Serialization.DocumentSerializer.SerializeCompact(_viewModel.Document);
         _gestureChanged = false;
         _jointsBrokenForTransform = false;
@@ -2287,6 +2262,10 @@ public sealed partial class MainWindow : Window
         _startAngle = Math.Atan2(
             worldPoint.Y - _groupStartBounds.CenterY,
             worldPoint.X - _groupStartBounds.CenterX);
+        var singleGroupId = GroupService.GetSingleGroupId(_viewModel.Selection);
+        _groupStartRotation = singleGroupId is not null
+            ? _viewModel.Document.FindGroup(singleGroupId)?.Rotation ?? 0
+            : 0;
     }
 
     private void BreakJointsForTransformIfNeeded()
@@ -2312,16 +2291,11 @@ public sealed partial class MainWindow : Window
         }
 
         _jointsBrokenForTransform = true;
-        var brokeJoints = false;
-        foreach (var polygon in _viewModel.Selection.OfType<PolygonObject>())
-        {
-            brokeJoints |= VertexJointService.BreakJoints(polygon);
-        }
-
-        if (brokeJoints)
+        var selectedPolygons = _viewModel.Selection.OfType<PolygonObject>().ToList();
+        if (VertexJointService.BreakExternalJoints(_viewModel.Document, selectedPolygons))
         {
             _gestureChanged = true;
-            _viewModel.SetStatus("縮放或旋轉圖形時已解除共用點");
+            _viewModel.SetStatus("縮放或旋轉群組時已解除外部共用點");
         }
     }
 
@@ -2360,6 +2334,7 @@ public sealed partial class MainWindow : Window
         _dragStartStates = _viewModel.Selection
             .Select(item => (item, item.Transform.Clone()))
             .ToList();
+        _groupScaleSession = null;
         var movedPolygons = _viewModel.Selection.OfType<PolygonObject>().ToList();
         _jointTranslationSession = JointTranslationSession.Create(
             _viewModel.Document,
@@ -2432,7 +2407,7 @@ public sealed partial class MainWindow : Window
             item.Transform.CenterY = start.CenterY + dy;
             if (_visuals.TryGetValue(item.Id, out var visual))
             {
-                UpdateVisual(visual, item);
+                UpdateVisualTransform(visual, item);
             }
         }
 
@@ -2641,17 +2616,31 @@ public sealed partial class MainWindow : Window
         scaleX = targetWidth / start.Width;
         scaleY = targetHeight / start.Height;
 
-        foreach (var (item, itemStart) in _dragStartStates)
+        if (_groupScaleSession is not null)
         {
-            var target = itemStart.Clone();
-            target.ScaleAround(anchor, scaleX, scaleY);
-            item.Transform.CenterX = target.CenterX;
-            item.Transform.CenterY = target.CenterY;
-            item.Transform.Width = Math.Max(MinObjectSize, target.Width);
-            item.Transform.Height = Math.Max(MinObjectSize, target.Height);
-            if (_visuals.TryGetValue(item.Id, out var visual))
+            _groupScaleSession.Apply(anchor, scaleX, scaleY, MinObjectSize, lockAspect);
+            foreach (var (item, _) in _dragStartStates)
             {
-                UpdateVisual(visual, item);
+                if (_visuals.TryGetValue(item.Id, out var visual))
+                {
+                    UpdateVisual(visual, item);
+                }
+            }
+        }
+        else
+        {
+            foreach (var (item, itemStart) in _dragStartStates)
+            {
+                var target = itemStart.Clone();
+                target.ScaleAround(anchor, scaleX, scaleY);
+                item.Transform.CenterX = target.CenterX;
+                item.Transform.CenterY = target.CenterY;
+                item.Transform.Width = Math.Max(MinObjectSize, target.Width);
+                item.Transform.Height = Math.Max(MinObjectSize, target.Height);
+                if (_visuals.TryGetValue(item.Id, out var visual))
+                {
+                    UpdateVisual(visual, item);
+                }
             }
         }
 
@@ -2690,7 +2679,7 @@ public sealed partial class MainWindow : Window
         _dragObject.Transform.Rotation = rotation;
         if (_visuals.TryGetValue(_dragObject.Id, out var visual))
         {
-            UpdateVisual(visual, _dragObject);
+            UpdateVisualTransform(visual, _dragObject);
         }
 
         _gestureChanged = true;
@@ -2723,8 +2712,14 @@ public sealed partial class MainWindow : Window
             item.Transform.Rotation = target.Rotation;
             if (_visuals.TryGetValue(item.Id, out var visual))
             {
-                UpdateVisual(visual, item);
+                UpdateVisualTransform(visual, item);
             }
+        }
+
+        if (GroupService.GetSingleGroupId(_viewModel.Selection) is { } groupId)
+        {
+            _viewModel.Document.GetOrCreateGroup(groupId).Rotation =
+                ObjectTransform.NormalizeAngle(_groupStartRotation + degrees);
         }
 
         _gestureChanged = true;
@@ -2745,6 +2740,8 @@ public sealed partial class MainWindow : Window
         _dragObject = null;
         _isGroupTransform = false;
         _groupStartBounds = default;
+        _groupStartRotation = 0;
+        _groupScaleSession = null;
         _resizeHandle = -1;
         _jointTranslationSession = null;
         _jointsBrokenForTransform = false;
@@ -2816,7 +2813,7 @@ public sealed partial class MainWindow : Window
 
         if (_marqueeAdditive)
         {
-            foreach (var item in selected)
+            foreach (var item in GroupService.ExpandSelectionToGroups(_viewModel.Document, selected))
             {
                 if (!_viewModel.Selection.Contains(item))
                 {
@@ -3209,6 +3206,63 @@ public sealed partial class MainWindow : Window
 
     // ---------------------------------------------------------------- inspector
 
+    private const string MixedValuePlaceholder = "多個值";
+
+    private static Brush CreateColorSwatchBrush(PropertyState<string> state)
+    {
+        if (!state.IsMixed)
+        {
+            return ColorHelper.Brush(state.Value);
+        }
+
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 1),
+        };
+        brush.GradientStops.Add(new GradientStop { Color = ColorHelper.FromHex(state.Value), Offset = 0.45 });
+        brush.GradientStops.Add(new GradientStop { Color = ColorHelper.FromHex(state.SecondaryValue ?? state.Value), Offset = 0.55 });
+        return brush;
+    }
+
+    private static void SetNumericField(NumericField field, PropertyState<double> state)
+    {
+        if (state.IsMixed)
+        {
+            field.Value = double.NaN;
+            field.PlaceholderText = MixedValuePlaceholder;
+        }
+        else
+        {
+            field.PlaceholderText = string.Empty;
+            field.Value = state.Value;
+        }
+    }
+
+    private static void SetDashCombo(ComboBox combo, PropertyState<string> state)
+    {
+        if (state.IsMixed)
+        {
+            combo.PlaceholderText = MixedValuePlaceholder;
+            combo.SelectedIndex = -1;
+        }
+        else
+        {
+            combo.PlaceholderText = string.Empty;
+            combo.SelectedIndex = state.Value switch
+            {
+                "dash" => 1,
+                "dot" => 2,
+                _ => 0,
+            };
+        }
+    }
+
+    private static bool? ToToggleState(PropertyState<bool> state)
+    {
+        return state.IsMixed ? null : state.Value;
+    }
+
     private void UpdateInspector()
     {
         var inspectorOffset = InspectorScroll.VerticalOffset;
@@ -3217,7 +3271,8 @@ public sealed partial class MainWindow : Window
         try
         {
             var selection = _viewModel.Selection;
-            var hasSelection = selection.Count > 0;
+            var summary = SelectionPropertyService.Summarize(selection);
+            var hasSelection = summary.HasSelection;
             ShowGridToggle.IsOn = _settings.Current.ShowGrid;
             SnapToGridToggle.IsOn = _settings.Current.SnapToGrid;
             AutoSelectToolToggle.IsOn = _settings.Current.AutoSelectToolOnObjectClick;
@@ -3230,157 +3285,219 @@ public sealed partial class MainWindow : Window
                 _ => 0,
             };
             UpdateCanvasBackgroundSelection();
-            NoSelectionText.Visibility = selection.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            ObjectSection.Visibility = hasSelection ? Visibility.Visible : Visibility.Collapsed;
-            OpacitySection.Visibility = hasSelection ? Visibility.Visible : Visibility.Collapsed;
 
             var primary = selection.Count == 1 ? selection[0] : null;
-            ShapeSection.Visibility = primary is ShapeObject or PolygonObject ? Visibility.Visible : Visibility.Collapsed;
-            PolygonEditPanel.Visibility = primary is PolygonObject ? Visibility.Visible : Visibility.Collapsed;
-            PencilSection.Visibility = primary is PathObject ? Visibility.Visible : Visibility.Collapsed;
-            TextSection.Visibility = primary is TextObject ? Visibility.Visible : Visibility.Collapsed;
-            ImageSection.Visibility = primary is ImageObject ? Visibility.Visible : Visibility.Collapsed;
-            OpacitySlider.IsEnabled = primary is not null;
+            var showShapeSection = summary.HasCommonStroke && !summary.HasCommonPathOnly;
 
-            if (selection.Count > 1)
+            ObjectSection.Visibility = hasSelection ? Visibility.Visible : Visibility.Collapsed;
+            GroupButton.IsEnabled = _viewModel.CanGroupSelection;
+            UngroupButton.IsEnabled = _viewModel.CanUngroupSelection;
+            OpacitySection.Visibility = hasSelection ? Visibility.Visible : Visibility.Collapsed;
+            OpacitySlider.IsEnabled = hasSelection;
+            ShapeSection.Visibility = showShapeSection ? Visibility.Visible : Visibility.Collapsed;
+            PolygonEditPanel.Visibility = summary.HasCommonPolygon ? Visibility.Visible : Visibility.Collapsed;
+            PencilSection.Visibility = summary.HasCommonPathOnly ? Visibility.Visible : Visibility.Collapsed;
+            TextSection.Visibility = summary.HasCommonText ? Visibility.Visible : Visibility.Collapsed;
+            ImageSection.Visibility = summary.IsSingleImage ? Visibility.Visible : Visibility.Collapsed;
+
+            if (!hasSelection)
             {
-                NoSelectionText.Text = "已選取多個物件。可整組拖曳移動，並用外框把手一起縮放、旋轉、對齊。";
+                NoSelectionText.Text = "選取物件後可調整位置、大小、旋轉與樣式。";
                 NoSelectionText.Visibility = Visibility.Visible;
             }
-            else if (primary is not null)
+            else
             {
-                OpacitySlider.Value = Math.Clamp(primary.Opacity, 0, 1);
-                NoSelectionText.Text = "選取物件後可調整位置、大小、旋轉與樣式。";
-
-                switch (primary)
+                if (summary.IsMultiSelection)
                 {
-                    case ShapeObject shape:
-                        FillColorPicker.Color = ColorHelper.FromHex(shape.Fill);
-                        StrokeColorPicker.Color = ColorHelper.FromHex(shape.Stroke);
-                        FillSwatch.Background = ColorHelper.Brush(shape.Fill);
-                        StrokeSwatch.Background = ColorHelper.Brush(shape.Stroke);
-                        FillEnabledToggle.IsChecked = shape.IsFilled;
-                        StrokeEnabledToggle.IsChecked = shape.IsStroked;
-                        FillColorButton.IsEnabled = shape.IsFilled;
-                        StrokeColorButton.IsEnabled = shape.IsStroked;
-                        FillSwatch.Opacity = shape.IsFilled ? 1 : 0.35;
-                        StrokeSwatch.Opacity = shape.IsStroked ? 1 : 0.35;
-                        StrokeWidthBox.Value = shape.StrokeWidth;
-                        CornerRadiusBox.Value = shape.CornerRadius;
-                        CornerRadiusBox.Visibility = shape.Kind == ShapeKind.RoundedRectangle
-                            ? Visibility.Visible
-                            : Visibility.Collapsed;
-                        DashCombo.SelectedIndex = shape.Dash switch
+                    var singleGroupId = GroupService.GetSingleGroupId(selection);
+                    NoSelectionText.Text = singleGroupId is not null
+                        ? $"已選取「{GroupService.GetGroupDisplayName(_viewModel.Document, singleGroupId)}」（含 {summary.Count} 個物件），修改樣式將套用至群組內相容物件。"
+                        : $"已選取 {summary.Count} 個物件，以下顯示共用屬性，修改會同時套用至全部選取物件。";
+                    NoSelectionText.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    NoSelectionText.Text = "選取物件後可調整位置、大小、旋轉與樣式。";
+                    NoSelectionText.Visibility = Visibility.Collapsed;
+                }
+
+                OpacitySlider.Value = Math.Clamp(summary.Opacity.Value, 0, 1);
+                OpacityValueText.Text = summary.Opacity.IsMixed
+                    ? MixedValuePlaceholder
+                    : $"{Math.Round(summary.Opacity.Value * 100):0}%";
+
+                if (showShapeSection)
+                {
+                    ShapeSectionHeader.Text = summary.HasCommonFill ? "圖形樣式" : "線條樣式";
+                    FillColorButton.Visibility = summary.HasCommonFill ? Visibility.Visible : Visibility.Collapsed;
+                    ShapeToggleRow.Visibility = summary.HasCommonStrokeToggle ? Visibility.Visible : Visibility.Collapsed;
+                    FillEnabledToggle.Visibility = summary.HasCommonFill ? Visibility.Visible : Visibility.Collapsed;
+                    StrokeEnabledToggle.Visibility = summary.HasCommonStrokeToggle ? Visibility.Visible : Visibility.Collapsed;
+                    StrokeWidthBox.Minimum = summary.HasCommonStrokeToggle ? 0 : 1;
+
+                    if (summary.HasCommonFill)
+                    {
+                        FillColorPicker.Color = ColorHelper.FromHex(summary.Fill.Value);
+                        FillSwatch.Background = CreateColorSwatchBrush(summary.Fill);
+                        FillEnabledToggle.IsChecked = ToToggleState(summary.IsFilled);
+                        FillColorButton.IsEnabled = summary.AnyFilled;
+                        FillSwatch.Opacity = summary.AnyFilled ? 1 : 0.35;
+                    }
+
+                    StrokeColorPicker.Color = ColorHelper.FromHex(summary.Stroke.Value);
+                    StrokeSwatch.Background = CreateColorSwatchBrush(summary.Stroke);
+                    StrokeEnabledToggle.IsChecked = ToToggleState(summary.IsStroked);
+                    StrokeColorButton.IsEnabled = summary.AnyStroked;
+                    StrokeSwatch.Opacity = summary.AnyStroked ? 1 : 0.35;
+                    SetNumericField(StrokeWidthBox, summary.StrokeWidth);
+                    SetDashCombo(DashCombo, summary.Dash);
+
+                    CornerRadiusBox.Visibility = summary.HasCommonCornerRadius
+                        ? Visibility.Visible
+                        : Visibility.Collapsed;
+                    if (summary.HasCommonCornerRadius)
+                    {
+                        SetNumericField(CornerRadiusBox, summary.CornerRadius);
+                    }
+
+                    if (summary.HasCommonPolygon)
+                    {
+                        var isSinglePolygon = !summary.IsMultiSelection;
+                        EditVerticesToggle.Visibility = isSinglePolygon ? Visibility.Visible : Visibility.Collapsed;
+                        UnweldVertexButton.Visibility = isSinglePolygon ? Visibility.Visible : Visibility.Collapsed;
+                        PolygonEditHint.Visibility = isSinglePolygon ? Visibility.Visible : Visibility.Collapsed;
+                        if (isSinglePolygon && selection[0] is PolygonObject singlePolygon)
                         {
-                            "dash" => 1,
-                            "dot" => 2,
-                            _ => 0,
-                        };
-                        break;
-                    case PolygonObject polygon:
-                        FillColorPicker.Color = ColorHelper.FromHex(polygon.Fill);
-                        StrokeColorPicker.Color = ColorHelper.FromHex(polygon.Stroke);
-                        FillSwatch.Background = ColorHelper.Brush(polygon.Fill);
-                        StrokeSwatch.Background = ColorHelper.Brush(polygon.Stroke);
-                        FillEnabledToggle.IsChecked = polygon.IsFilled;
-                        StrokeEnabledToggle.IsChecked = polygon.IsStroked;
-                        FillColorButton.IsEnabled = polygon.IsFilled;
-                        StrokeColorButton.IsEnabled = polygon.IsStroked;
-                        FillSwatch.Opacity = polygon.IsFilled ? 1 : 0.35;
-                        StrokeSwatch.Opacity = polygon.IsStroked ? 1 : 0.35;
-                        StrokeWidthBox.Value = polygon.StrokeWidth;
-                        CornerRadiusBox.Visibility = Visibility.Collapsed;
-                        DashCombo.SelectedIndex = polygon.Dash switch
-                        {
-                            "dash" => 1,
-                            "dot" => 2,
-                            _ => 0,
-                        };
-                        EditVerticesToggle.IsChecked = ReferenceEquals(_editingPolygon, polygon);
-                        var smoothnessPercent = Math.Clamp(Math.Round(polygon.Smoothness * 100), 0, 100);
-                        PolygonSmoothnessSlider.Value = smoothnessPercent;
-                        PolygonSmoothnessBox.Value = smoothnessPercent;
-                        PolygonSmoothnessValueText.Text = $"{smoothnessPercent:0}%";
-                        break;
-                    case PathObject path:
-                        PencilColorPicker.Color = ColorHelper.FromHex(path.Stroke);
-                        PencilSwatch.Background = ColorHelper.Brush(path.Stroke);
-                        PencilWidthBox.Value = path.StrokeWidth;
-                        PencilDashCombo.SelectedIndex = path.Dash switch
-                        {
-                            "dash" => 1,
-                            "dot" => 2,
-                            _ => 0,
-                        };
-                        break;
-                    case TextObject text:
-                        if (!_fonts.Contains(text.FontFamily, StringComparer.OrdinalIgnoreCase))
-                        {
-                            _fonts.Add(text.FontFamily);
-                            FontFamilyCombo.ItemsSource = null;
-                            FontFamilyCombo.ItemsSource = _fonts;
+                            EditVerticesToggle.IsChecked = ReferenceEquals(_editingPolygon, singlePolygon);
                         }
 
+                        PolygonSmoothnessPanel.Visibility = summary.HasSmoothPolygonVertices
+                            ? Visibility.Visible
+                            : Visibility.Collapsed;
+                        if (summary.HasSmoothPolygonVertices)
+                        {
+                            var smoothnessPercent = Math.Clamp(Math.Round(summary.PolygonSmoothness.Value * 100), 0, 100);
+                            PolygonSmoothnessSlider.Value = smoothnessPercent;
+                            PolygonSmoothnessValueText.Text = summary.PolygonSmoothness.IsMixed
+                                ? MixedValuePlaceholder
+                                : $"{smoothnessPercent:0}%";
+                        }
+                    }
+                }
+
+                if (summary.HasCommonPathOnly)
+                {
+                    PencilColorPicker.Color = ColorHelper.FromHex(summary.Stroke.Value);
+                    PencilSwatch.Background = CreateColorSwatchBrush(summary.Stroke);
+                    SetNumericField(PencilWidthBox, summary.StrokeWidth);
+                    SetDashCombo(PencilDashCombo, summary.Dash);
+                }
+
+                if (summary.HasCommonText)
+                {
+                    var addedFont = false;
+                    foreach (var textItem in selection.OfType<TextObject>())
+                    {
+                        if (!_fonts.Contains(textItem.FontFamily, StringComparer.OrdinalIgnoreCase))
+                        {
+                            _fonts.Add(textItem.FontFamily);
+                            addedFont = true;
+                        }
+                    }
+
+                    if (addedFont)
+                    {
+                        FontFamilyCombo.ItemsSource = null;
+                        FontFamilyCombo.ItemsSource = _fonts;
+                    }
+
+                    if (summary.FontFamily.IsMixed)
+                    {
+                        FontFamilyCombo.PlaceholderText = MixedValuePlaceholder;
+                        FontFamilyCombo.SelectedIndex = -1;
+                    }
+                    else
+                    {
+                        FontFamilyCombo.PlaceholderText = string.Empty;
                         FontFamilyCombo.SelectedItem = _fonts.FirstOrDefault(
-                            font => string.Equals(font, text.FontFamily, StringComparison.OrdinalIgnoreCase));
-                        FontSizeBox.Value = text.FontSize;
-                        var effectiveWeight = GetEffectiveFontWeight(text);
-                        FontWeightCombo.SelectedIndex = GetFontWeightIndex(effectiveWeight);
-                        TextColorPicker.Color = ColorHelper.FromHex(text.Color);
-                        TextSwatch.Background = ColorHelper.Brush(text.Color);
-                        ItalicToggle.IsChecked = text.Italic;
-                        UnderlineToggle.IsChecked = text.Underline;
-                        AlignCombo.SelectedIndex = text.Align switch
+                            font => string.Equals(font, summary.FontFamily.Value, StringComparison.OrdinalIgnoreCase));
+                    }
+
+                    SetNumericField(FontSizeBox, summary.FontSize);
+                    if (summary.FontWeight.IsMixed)
+                    {
+                        FontWeightCombo.PlaceholderText = MixedValuePlaceholder;
+                        FontWeightCombo.SelectedIndex = -1;
+                    }
+                    else
+                    {
+                        FontWeightCombo.PlaceholderText = string.Empty;
+                        FontWeightCombo.SelectedIndex = GetFontWeightIndex(summary.FontWeight.Value);
+                    }
+
+                    TextColorPicker.Color = ColorHelper.FromHex(summary.TextColor.Value);
+                    TextSwatch.Background = CreateColorSwatchBrush(summary.TextColor);
+                    ItalicToggle.IsChecked = ToToggleState(summary.Italic);
+                    UnderlineToggle.IsChecked = ToToggleState(summary.Underline);
+                    if (summary.TextAlign.IsMixed)
+                    {
+                        AlignCombo.PlaceholderText = MixedValuePlaceholder;
+                        AlignCombo.SelectedIndex = -1;
+                    }
+                    else
+                    {
+                        AlignCombo.PlaceholderText = string.Empty;
+                        AlignCombo.SelectedIndex = summary.TextAlign.Value switch
                         {
                             TextAlign.Center => 1,
                             TextAlign.Right => 2,
                             _ => 0,
                         };
-                        LineSpacingBox.Value = text.LineSpacing;
-                        break;
-                    case ImageObject:
-                        break;
+                    }
+
+                    SetNumericField(LineSpacingBox, summary.LineSpacing);
                 }
             }
-            else
-            {
-                NoSelectionText.Text = "選取物件後可調整位置、大小、旋轉與樣式。";
-            }
 
-            var layers = _viewModel.Document.Layers.OrderByDescending(l => l.Order).ToList();
-            if (LayersList.ItemsSource is not IEnumerable<Layer> currentLayers ||
-                !currentLayers.Select(l => l.Id).SequenceEqual(layers.Select(l => l.Id)) ||
-                !currentLayers.Select(l => l.Name).SequenceEqual(layers.Select(l => l.Name)) ||
-                !currentLayers.Select(l => l.IsVisible).SequenceEqual(layers.Select(l => l.IsVisible)) ||
-                !currentLayers.Select(l => l.IsLocked).SequenceEqual(layers.Select(l => l.IsLocked)))
-            {
-                LayersList.ItemsSource = layers;
-            }
-
-            if (!ReferenceEquals(LayersList.SelectedItem, _viewModel.CurrentLayer))
-            {
-                LayersList.SelectedItem = _viewModel.CurrentLayer;
-            }
-
-            var objects = _viewModel.Document.ObjectsInLayer(_viewModel.CurrentLayer.Id)
-                .Reverse()
+            var layerItems = _viewModel.Document.Layers
+                .OrderByDescending(l => l.Order)
+                .Select(l => new LayerListItem(l.Id, l.Name, l.IsVisible, l.IsLocked, l.Order))
                 .ToList();
-            if (ObjectsList.ItemsSource is not IEnumerable<SceneObject> currentObjects ||
-                !currentObjects.Select(o => o.Id).SequenceEqual(objects.Select(o => o.Id)) ||
-                !currentObjects.Select(o => o.Name).SequenceEqual(objects.Select(o => o.Name)) ||
-                !currentObjects.Select(o => o.ZIndex).SequenceEqual(objects.Select(o => o.ZIndex)) ||
-                !currentObjects.Select(o => o.IsVisible).SequenceEqual(objects.Select(o => o.IsVisible)) ||
-                !currentObjects.Select(o => o.IsLocked).SequenceEqual(objects.Select(o => o.IsLocked)))
+            if (LayersList.ItemsSource is not IReadOnlyList<LayerListItem> currentLayerItems ||
+                !currentLayerItems.SequenceEqual(layerItems))
             {
-                ObjectsList.ItemsSource = objects;
+                LayersList.ItemsSource = layerItems;
             }
 
-            var selectedObject = primary is not null && primary.LayerId == _viewModel.CurrentLayer.Id
-                ? primary
-                : null;
-            if (!ReferenceEquals(ObjectsList.SelectedItem, selectedObject))
+            var selectedLayerItem = layerItems.FirstOrDefault(
+                l => string.Equals(l.Id, _viewModel.CurrentLayer.Id, StringComparison.Ordinal));
+            if (!Equals(LayersList.SelectedItem, selectedLayerItem))
             {
-                ObjectsList.SelectedItem = selectedObject;
+                LayersList.SelectedItem = selectedLayerItem;
+            }
+
+            var objectItems = BuildObjectListItems(_viewModel.CurrentLayer.Id);
+            if (ObjectsList.ItemsSource is not IReadOnlyList<ObjectListItem> currentObjectItems ||
+                !currentObjectItems.SequenceEqual(objectItems))
+            {
+                ObjectsList.ItemsSource = objectItems;
+            }
+
+            ObjectListItem? selectedObjectItem = null;
+            if (GroupService.GetSingleGroupId(selection) is { } selectedGroupId)
+            {
+                selectedObjectItem = objectItems.FirstOrDefault(
+                    item => item.IsGroup && string.Equals(item.GroupId, selectedGroupId, StringComparison.Ordinal));
+            }
+            else if (primary is not null && primary.LayerId == _viewModel.CurrentLayer.Id)
+            {
+                selectedObjectItem = objectItems.FirstOrDefault(
+                    item => !item.IsGroup && string.Equals(item.ObjectId, primary.Id, StringComparison.Ordinal));
+            }
+
+            if (!Equals(ObjectsList.SelectedItem, selectedObjectItem))
+            {
+                ObjectsList.SelectedItem = selectedObjectItem;
             }
             CurrentLayerInfo.Text =
                 $"目前圖層：{_viewModel.CurrentLayer.Name}（{_viewModel.CurrentLayerObjectCount} 個物件）" +
@@ -3422,6 +3539,8 @@ public sealed partial class MainWindow : Window
         CopyMenuItem.IsEnabled = _viewModel.HasSelection;
         DuplicateMenuItem.IsEnabled = _viewModel.HasSelection;
         DeleteMenuItem.IsEnabled = _viewModel.HasSelection;
+        GroupMenuItem.IsEnabled = _viewModel.CanGroupSelection;
+        UngroupMenuItem.IsEnabled = _viewModel.CanUngroupSelection;
     }
 
     private string GetPageDisplayName()
@@ -3549,52 +3668,141 @@ public sealed partial class MainWindow : Window
 
     private void SetRotation(double angle)
     {
-        if (PrimarySelection is null)
+        if (!_viewModel.HasSelection)
         {
             return;
         }
 
         _viewModel.PushUndo();
-        if (BreakPolygonJoints(PrimarySelection))
+        var brokeJoints = false;
+        if (_viewModel.Selection.Count > 1)
+        {
+            var bounds = _viewModel.GetSelectionBounds();
+            var pivot = new PointD(bounds.CenterX, bounds.CenterY);
+            var normalizedTarget = ObjectTransform.NormalizeAngle(angle);
+
+            if (GroupService.GetSingleGroupId(_viewModel.Selection) is { } groupId)
+            {
+                var groupInfo = _viewModel.Document.GetOrCreateGroup(groupId);
+                var delta = ObjectTransform.NormalizeAngle(normalizedTarget - groupInfo.Rotation);
+                if (delta > 0.0001 && delta < 359.9999)
+                {
+                    foreach (var item in _viewModel.Selection)
+                    {
+                        brokeJoints |= BreakPolygonJoints(item);
+                        item.Transform.RotateAround(pivot, delta);
+                    }
+                }
+
+                groupInfo.Rotation = normalizedTarget;
+            }
+            else if (normalizedTarget > 0.0001)
+            {
+                foreach (var item in _viewModel.Selection)
+                {
+                    brokeJoints |= BreakPolygonJoints(item);
+                    item.Transform.RotateAround(pivot, normalizedTarget);
+                }
+            }
+            else
+            {
+                foreach (var item in _viewModel.Selection)
+                {
+                    brokeJoints |= BreakPolygonJoints(item);
+                    item.Transform.Rotation = 0;
+                }
+            }
+        }
+        else
+        {
+            var item = _viewModel.Selection[0];
+            brokeJoints |= BreakPolygonJoints(item);
+            item.Transform.Rotation = ObjectTransform.NormalizeAngle(angle);
+        }
+
+        if (brokeJoints)
         {
             _viewModel.SetStatus("旋轉圖形時已解除共用點");
         }
 
-        PrimarySelection.Transform.Rotation = angle;
         _viewModel.MarkDirty();
     }
 
     private void FlipHorizontal_Click(object sender, RoutedEventArgs e)
     {
-        if (PrimarySelection is null)
+        if (!_viewModel.HasSelection)
         {
             return;
         }
 
         _viewModel.PushUndo();
-        if (BreakPolygonJoints(PrimarySelection))
+        var brokeJoints = false;
+        if (_viewModel.Selection.Count > 1)
+        {
+            var pivotX = _viewModel.GetSelectionBounds().CenterX;
+            foreach (var item in _viewModel.Selection)
+            {
+                brokeJoints |= BreakPolygonJoints(item);
+                item.Transform.FlipHorizontalAround(pivotX);
+            }
+
+            if (GroupService.GetSingleGroupId(_viewModel.Selection) is { } groupId)
+            {
+                var groupInfo = _viewModel.Document.GetOrCreateGroup(groupId);
+                groupInfo.Rotation = ObjectTransform.NormalizeAngle(-groupInfo.Rotation);
+            }
+        }
+        else
+        {
+            var item = _viewModel.Selection[0];
+            brokeJoints |= BreakPolygonJoints(item);
+            item.Transform.FlipHorizontalAround(item.Transform.CenterX);
+        }
+
+        if (brokeJoints)
         {
             _viewModel.SetStatus("翻轉圖形時已解除共用點");
         }
 
-        PrimarySelection.Transform.FlipH = !PrimarySelection.Transform.FlipH;
         _viewModel.MarkDirty();
     }
 
     private void FlipVertical_Click(object sender, RoutedEventArgs e)
     {
-        if (PrimarySelection is null)
+        if (!_viewModel.HasSelection)
         {
             return;
         }
 
         _viewModel.PushUndo();
-        if (BreakPolygonJoints(PrimarySelection))
+        var brokeJoints = false;
+        if (_viewModel.Selection.Count > 1)
+        {
+            var pivotY = _viewModel.GetSelectionBounds().CenterY;
+            foreach (var item in _viewModel.Selection)
+            {
+                brokeJoints |= BreakPolygonJoints(item);
+                item.Transform.FlipVerticalAround(pivotY);
+            }
+
+            if (GroupService.GetSingleGroupId(_viewModel.Selection) is { } groupId)
+            {
+                var groupInfo = _viewModel.Document.GetOrCreateGroup(groupId);
+                groupInfo.Rotation = ObjectTransform.NormalizeAngle(-groupInfo.Rotation);
+            }
+        }
+        else
+        {
+            var item = _viewModel.Selection[0];
+            brokeJoints |= BreakPolygonJoints(item);
+            item.Transform.FlipVerticalAround(item.Transform.CenterY);
+        }
+
+        if (brokeJoints)
         {
             _viewModel.SetStatus("翻轉圖形時已解除共用點");
         }
 
-        PrimarySelection.Transform.FlipV = !PrimarySelection.Transform.FlipV;
         _viewModel.MarkDirty();
     }
 
@@ -3620,6 +3828,12 @@ public sealed partial class MainWindow : Window
             {
                 brokeJoints |= BreakPolygonJoints(item);
                 item.Transform.RotateAround(pivot, 90);
+            }
+
+            if (GroupService.GetSingleGroupId(_viewModel.Selection) is { } groupId)
+            {
+                var groupInfo = _viewModel.Document.GetOrCreateGroup(groupId);
+                groupInfo.Rotation = ObjectTransform.NormalizeAngle(groupInfo.Rotation + 90);
             }
         }
         else
@@ -3671,13 +3885,18 @@ public sealed partial class MainWindow : Window
 
     private void OpacitySlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
-        if (_isApplyingInspector || PrimarySelection is null)
+        if (_isApplyingInspector || !_viewModel.HasSelection)
         {
             return;
         }
 
-        _viewModel.PushUndo("opacity");
-        PrimarySelection.Opacity = Math.Clamp(e.NewValue, 0, 1);
+        var value = Math.Clamp(e.NewValue, 0, 1);
+        if (!SelectionPropertyService.ApplyOpacity(_viewModel.Selection, value, () => _viewModel.PushUndo("opacity")))
+        {
+            return;
+        }
+
+        OpacityValueText.Text = $"{Math.Round(value * 100):0}%";
         _viewModel.MarkDirty();
     }
 
@@ -3780,45 +3999,72 @@ public sealed partial class MainWindow : Window
         style.LineSpacing = text.LineSpacing;
     }
 
+    private void SaveSelectionShapeStyles()
+    {
+        foreach (var item in _viewModel.Selection)
+        {
+            switch (item)
+            {
+                case ShapeObject shape:
+                    SaveShapeStyle(shape);
+                    break;
+                case PolygonObject polygon:
+                    SavePolygonStyle(polygon);
+                    break;
+                case PathObject path:
+                    _pencilStroke = path.Stroke;
+                    _pencilStrokeWidth = path.StrokeWidth;
+                    _pencilDash = path.Dash;
+                    break;
+            }
+        }
+    }
+
+    private void SaveSelectionTextStyles()
+    {
+        if (_viewModel.Selection.OfType<TextObject>().FirstOrDefault() is { } firstText)
+        {
+            SaveTextStyle(firstText);
+        }
+    }
+
+    private string GetFallbackFill(SceneObject obj) => obj switch
+    {
+        ShapeObject shape => GetShapeStyle(shape.Kind).Fill,
+        PolygonObject => GetPolygonStyle().Fill,
+        _ => "#FF4F9CFF",
+    };
+
+    private string GetFallbackStroke(SceneObject obj) => obj switch
+    {
+        ShapeObject shape => GetShapeStyle(shape.Kind).Stroke,
+        PolygonObject => GetPolygonStyle().Stroke,
+        _ => "#FF1F2937",
+    };
+
     private void FillColorPicker_ColorChanged(ColorPicker sender, ColorChangedEventArgs args)
     {
-        if (_isApplyingInspector || DateTime.UtcNow < _colorGuardUntil)
+        if (_isApplyingInspector || DateTime.UtcNow < _colorGuardUntil || !_viewModel.HasSelection)
         {
             return;
         }
 
-        if (PrimarySelection is ShapeObject shape)
-        {
-            ApplyFillColor(shape, args.NewColor);
-        }
-        else if (PrimarySelection is PolygonObject polygon)
-        {
-            ApplyPolygonFillColor(polygon, args.NewColor);
-        }
+        ApplySelectionFillColor(args.NewColor);
     }
 
     private void PresetFillColor_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string id } ||
-            FillColorPalette.Get(id) is not { } option)
+            FillColorPalette.Get(id) is not { } option ||
+            !_viewModel.HasSelection)
         {
             return;
         }
 
-        if (PrimarySelection is ShapeObject shape)
-        {
-            _isApplyingInspector = true;
-            FillColorPicker.Color = option.Color;
-            _isApplyingInspector = false;
-            ApplyFillColor(shape, option.Color);
-        }
-        else if (PrimarySelection is PolygonObject polygon)
-        {
-            _isApplyingInspector = true;
-            FillColorPicker.Color = option.Color;
-            _isApplyingInspector = false;
-            ApplyPolygonFillColor(polygon, option.Color);
-        }
+        _isApplyingInspector = true;
+        FillColorPicker.Color = option.Color;
+        _isApplyingInspector = false;
+        ApplySelectionFillColor(option.Color);
     }
 
     private void CloseFillColorFlyout_Click(object sender, RoutedEventArgs e)
@@ -3826,187 +4072,77 @@ public sealed partial class MainWindow : Window
         FillColorFlyout.Hide();
     }
 
-    private void ApplyFillColor(ShapeObject shape, Color color)
+    private void ApplySelectionFillColor(Color color)
     {
         var fill = ColorHelper.ToHex(color);
         var isFilled = color.A > 0;
-        if (shape.Fill == fill && shape.IsFilled == isFilled)
+        if (!SelectionPropertyService.ApplyFillColor(_viewModel.Selection, fill, isFilled, () => _viewModel.PushUndo("fill")))
         {
             return;
         }
 
-        _viewModel.PushUndo("fill");
-        shape.Fill = fill;
-        shape.IsFilled = isFilled;
-        SaveShapeStyle(shape);
-        FillSwatch.Background = new SolidColorBrush(color);
-        _viewModel.MarkDirty();
-    }
-
-    private void ApplyPolygonFillColor(PolygonObject polygon, Color color)
-    {
-        var fill = ColorHelper.ToHex(color);
-        var isFilled = color.A > 0;
-        if (polygon.Fill == fill && polygon.IsFilled == isFilled)
-        {
-            return;
-        }
-
-        _viewModel.PushUndo("fill");
-        polygon.Fill = fill;
-        polygon.IsFilled = isFilled;
-        SavePolygonStyle(polygon);
+        SaveSelectionShapeStyles();
         FillSwatch.Background = new SolidColorBrush(color);
         _viewModel.MarkDirty();
     }
 
     private void FillEnabledToggle_Click(object sender, RoutedEventArgs e)
     {
-        if (_isApplyingInspector)
+        if (_isApplyingInspector || !_viewModel.HasSelection)
         {
             return;
         }
 
         var enabled = FillEnabledToggle.IsChecked == true;
-        if (PrimarySelection is ShapeObject shape)
+        if (!SelectionPropertyService.ApplyFillEnabled(_viewModel.Selection, enabled, GetFallbackFill, () => _viewModel.PushUndo("fill")))
         {
-            if (shape.IsFilled == enabled)
-            {
-                return;
-            }
-
-            _viewModel.PushUndo("fill");
-            shape.IsFilled = enabled;
-            if (enabled && ColorHelper.FromHex(shape.Fill).A == 0)
-            {
-                var fallbackFill = GetShapeStyle(shape.Kind).Fill;
-                shape.Fill = ColorHelper.FromHex(fallbackFill).A > 0 ? fallbackFill : "#FF4F9CFF";
-            }
-
-            SaveShapeStyle(shape);
-            _viewModel.MarkDirty();
+            return;
         }
-        else if (PrimarySelection is PolygonObject polygon)
-        {
-            if (polygon.IsFilled == enabled)
-            {
-                return;
-            }
 
-            _viewModel.PushUndo("fill");
-            polygon.IsFilled = enabled;
-            if (enabled && ColorHelper.FromHex(polygon.Fill).A == 0)
-            {
-                var fallbackFill = GetPolygonStyle().Fill;
-                polygon.Fill = ColorHelper.FromHex(fallbackFill).A > 0 ? fallbackFill : "#FF4F9CFF";
-            }
-
-            SavePolygonStyle(polygon);
-            _viewModel.MarkDirty();
-        }
+        SaveSelectionShapeStyles();
+        _viewModel.MarkDirty();
     }
 
     private void StrokeEnabledToggle_Click(object sender, RoutedEventArgs e)
     {
-        if (_isApplyingInspector)
+        if (_isApplyingInspector || !_viewModel.HasSelection)
         {
             return;
         }
 
         var enabled = StrokeEnabledToggle.IsChecked == true;
-        if (PrimarySelection is ShapeObject shape)
-        {
-            if (shape.IsStroked == enabled)
-            {
-                return;
-            }
-
-            _viewModel.PushUndo("stroke");
-            shape.IsStroked = enabled;
-            if (enabled)
-            {
-                if (ColorHelper.FromHex(shape.Stroke).A == 0)
-                {
-                    var fallbackStroke = GetShapeStyle(shape.Kind).Stroke;
-                    shape.Stroke = ColorHelper.FromHex(fallbackStroke).A > 0 ? fallbackStroke : "#FF1F2937";
-                }
-
-                if (shape.StrokeWidth <= 0)
-                {
-                    shape.StrokeWidth = 2;
-                }
-            }
-
-            SaveShapeStyle(shape);
-            _viewModel.MarkDirty();
-        }
-        else if (PrimarySelection is PolygonObject polygon)
-        {
-            if (polygon.IsStroked == enabled)
-            {
-                return;
-            }
-
-            _viewModel.PushUndo("stroke");
-            polygon.IsStroked = enabled;
-            if (enabled)
-            {
-                if (ColorHelper.FromHex(polygon.Stroke).A == 0)
-                {
-                    var fallbackStroke = GetPolygonStyle().Stroke;
-                    polygon.Stroke = ColorHelper.FromHex(fallbackStroke).A > 0 ? fallbackStroke : "#FF1F2937";
-                }
-
-                if (polygon.StrokeWidth <= 0)
-                {
-                    polygon.StrokeWidth = 2;
-                }
-            }
-
-            SavePolygonStyle(polygon);
-            _viewModel.MarkDirty();
-        }
-    }
-
-    private void StrokeColorPicker_ColorChanged(ColorPicker sender, ColorChangedEventArgs args)
-    {
-        if (_isApplyingInspector || DateTime.UtcNow < _colorGuardUntil)
+        if (!SelectionPropertyService.ApplyStrokeEnabled(_viewModel.Selection, enabled, GetFallbackStroke, () => _viewModel.PushUndo("stroke")))
         {
             return;
         }
 
-        if (PrimarySelection is ShapeObject shape)
+        SaveSelectionShapeStyles();
+        _viewModel.MarkDirty();
+    }
+
+    private void StrokeColorPicker_ColorChanged(ColorPicker sender, ColorChangedEventArgs args)
+    {
+        if (_isApplyingInspector || DateTime.UtcNow < _colorGuardUntil || !_viewModel.HasSelection)
         {
-            ApplyStrokeColor(shape, args.NewColor);
+            return;
         }
-        else if (PrimarySelection is PolygonObject polygon)
-        {
-            ApplyPolygonStrokeColor(polygon, args.NewColor);
-        }
+
+        ApplySelectionStrokeColor(args.NewColor);
     }
 
     private void PresetStrokeColor_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string id } ||
-            FillColorPalette.Get(id) is not { } option)
+            FillColorPalette.Get(id) is not { } option ||
+            !_viewModel.HasSelection)
         {
             return;
         }
 
-        if (PrimarySelection is ShapeObject shape)
-        {
-            _isApplyingInspector = true;
-            StrokeColorPicker.Color = option.Color;
-            _isApplyingInspector = false;
-            ApplyStrokeColor(shape, option.Color);
-        }
-        else if (PrimarySelection is PolygonObject polygon)
-        {
-            _isApplyingInspector = true;
-            StrokeColorPicker.Color = option.Color;
-            _isApplyingInspector = false;
-            ApplyPolygonStrokeColor(polygon, option.Color);
-        }
+        _isApplyingInspector = true;
+        StrokeColorPicker.Color = option.Color;
+        _isApplyingInspector = false;
+        ApplySelectionStrokeColor(option.Color);
     }
 
     private void CloseStrokeColorFlyout_Click(object sender, RoutedEventArgs e)
@@ -4014,128 +4150,89 @@ public sealed partial class MainWindow : Window
         StrokeColorFlyout.Hide();
     }
 
-    private void ApplyStrokeColor(ShapeObject shape, Color color)
+    private void ApplySelectionStrokeColor(Color color)
     {
         var stroke = ColorHelper.ToHex(color);
-        var isStroked = color.A > 0 && shape.StrokeWidth > 0;
-        if (shape.Stroke == stroke && shape.IsStroked == isStroked)
+        var hasAlpha = color.A > 0;
+        if (!SelectionPropertyService.ApplyStrokeColor(_viewModel.Selection, stroke, hasAlpha, () => _viewModel.PushUndo("stroke")))
         {
             return;
         }
 
-        _viewModel.PushUndo("stroke");
-        shape.Stroke = stroke;
-        shape.IsStroked = isStroked;
-        SaveShapeStyle(shape);
-        StrokeSwatch.Background = new SolidColorBrush(color);
-        _viewModel.MarkDirty();
-    }
-
-    private void ApplyPolygonStrokeColor(PolygonObject polygon, Color color)
-    {
-        var stroke = ColorHelper.ToHex(color);
-        var isStroked = color.A > 0 && polygon.StrokeWidth > 0;
-        if (polygon.Stroke == stroke && polygon.IsStroked == isStroked)
-        {
-            return;
-        }
-
-        _viewModel.PushUndo("stroke");
-        polygon.Stroke = stroke;
-        polygon.IsStroked = isStroked;
-        SavePolygonStyle(polygon);
+        SaveSelectionShapeStyles();
         StrokeSwatch.Background = new SolidColorBrush(color);
         _viewModel.MarkDirty();
     }
 
     private void StrokeWidthBox_ValueChanged(object? sender, NumericFieldValueChangedEventArgs args)
     {
-        if (_isApplyingInspector || double.IsNaN(args.Value))
+        if (_isApplyingInspector || !_viewModel.HasSelection || double.IsNaN(args.Value))
         {
             return;
         }
 
-        if (PrimarySelection is ShapeObject shape)
+        if (!SelectionPropertyService.ApplyStrokeWidth(_viewModel.Selection, args.Value, () => _viewModel.PushUndo("strokeWidth")))
         {
-            _viewModel.PushUndo("strokeWidth");
-            shape.StrokeWidth = Math.Max(0, args.Value);
-            shape.IsStroked = shape.StrokeWidth > 0;
-            SaveShapeStyle(shape);
-            _viewModel.MarkDirty();
+            return;
         }
-        else if (PrimarySelection is PolygonObject polygon)
-        {
-            _viewModel.PushUndo("strokeWidth");
-            polygon.StrokeWidth = Math.Max(0, args.Value);
-            polygon.IsStroked = polygon.StrokeWidth > 0;
-            SavePolygonStyle(polygon);
-            _viewModel.MarkDirty();
-        }
+
+        SaveSelectionShapeStyles();
+        _viewModel.MarkDirty();
     }
 
     private void CornerRadiusBox_ValueChanged(object? sender, NumericFieldValueChangedEventArgs args)
     {
-        if (_isApplyingInspector || PrimarySelection is not ShapeObject shape || double.IsNaN(args.Value))
+        if (_isApplyingInspector || !_viewModel.HasSelection || double.IsNaN(args.Value))
         {
             return;
         }
 
-        _viewModel.PushUndo("cornerRadius");
-        shape.CornerRadius = Math.Max(0, args.Value);
-        SaveShapeStyle(shape);
+        if (!SelectionPropertyService.ApplyCornerRadius(_viewModel.Selection, args.Value, () => _viewModel.PushUndo("cornerRadius")))
+        {
+            return;
+        }
+
+        SaveSelectionShapeStyles();
         _viewModel.MarkDirty();
     }
 
     private void DashCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isApplyingInspector || DateTime.UtcNow < _colorGuardUntil)
+        if (_isApplyingInspector || DateTime.UtcNow < _colorGuardUntil || !_viewModel.HasSelection)
         {
             return;
         }
 
-        var item = DashCombo.SelectedItem as ComboBoxItem;
-        var value = item?.Tag as string ?? "solid";
-        if (PrimarySelection is ShapeObject shape)
+        if (DashCombo.SelectedItem is not ComboBoxItem item)
         {
-            if (shape.Dash == value)
-            {
-                return;
-            }
-
-            _viewModel.PushUndo();
-            shape.Dash = value;
-            SaveShapeStyle(shape);
-            _viewModel.MarkDirty();
+            return;
         }
-        else if (PrimarySelection is PolygonObject polygon)
+
+        var value = item.Tag as string ?? "solid";
+        if (!SelectionPropertyService.ApplyDash(_viewModel.Selection, value, () => _viewModel.PushUndo()))
         {
-            if (polygon.Dash == value)
-            {
-                return;
-            }
-
-            _viewModel.PushUndo();
-            polygon.Dash = value;
-            SavePolygonStyle(polygon);
-            _viewModel.MarkDirty();
+            return;
         }
+
+        SaveSelectionShapeStyles();
+        _viewModel.MarkDirty();
     }
 
     private void PencilColorPicker_ColorChanged(ColorPicker sender, ColorChangedEventArgs args)
     {
-        if (_isApplyingInspector || DateTime.UtcNow < _colorGuardUntil || PrimarySelection is not PathObject path)
+        if (_isApplyingInspector || DateTime.UtcNow < _colorGuardUntil || !_viewModel.HasSelection)
         {
             return;
         }
 
-        ApplyPencilColor(path, args.NewColor);
+        ApplySelectionPencilColor(args.NewColor);
     }
 
     private void PresetPencilColor_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string id } ||
             FillColorPalette.Get(id) is not { } option ||
-            PrimarySelection is not PathObject path)
+            !_viewModel.HasSelection)
         {
             return;
         }
@@ -4143,7 +4240,7 @@ public sealed partial class MainWindow : Window
         _isApplyingInspector = true;
         PencilColorPicker.Color = option.Color;
         _isApplyingInspector = false;
-        ApplyPencilColor(path, option.Color);
+        ApplySelectionPencilColor(option.Color);
     }
 
     private void ClosePencilColorFlyout_Click(object sender, RoutedEventArgs e)
@@ -4151,16 +4248,14 @@ public sealed partial class MainWindow : Window
         PencilColorFlyout.Hide();
     }
 
-    private void ApplyPencilColor(PathObject path, Color color)
+    private void ApplySelectionPencilColor(Color color)
     {
         var stroke = ColorHelper.ToHex(color);
-        if (string.Equals(path.Stroke, stroke, StringComparison.OrdinalIgnoreCase))
+        if (!SelectionPropertyService.ApplyStrokeColor(_viewModel.Selection, stroke, color.A > 0, () => _viewModel.PushUndo("pencilStroke")))
         {
             return;
         }
 
-        _viewModel.PushUndo("pencilStroke");
-        path.Stroke = stroke;
         _pencilStroke = stroke;
         PencilSwatch.Background = new SolidColorBrush(color);
         _viewModel.MarkDirty();
@@ -4168,84 +4263,89 @@ public sealed partial class MainWindow : Window
 
     private void PencilWidthBox_ValueChanged(object? sender, NumericFieldValueChangedEventArgs args)
     {
-        if (_isApplyingInspector || PrimarySelection is not PathObject path || double.IsNaN(args.Value))
+        if (_isApplyingInspector || !_viewModel.HasSelection || double.IsNaN(args.Value))
         {
             return;
         }
 
-        _viewModel.PushUndo("pencilWidth");
-        path.StrokeWidth = Math.Clamp(args.Value, 1, 50);
-        _pencilStrokeWidth = path.StrokeWidth;
+        if (!SelectionPropertyService.ApplyStrokeWidth(_viewModel.Selection, args.Value, () => _viewModel.PushUndo("pencilWidth")))
+        {
+            return;
+        }
+
+        _pencilStrokeWidth = Math.Clamp(args.Value, 1, 50);
         _viewModel.MarkDirty();
     }
 
     private void PencilDashCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isApplyingInspector || PrimarySelection is not PathObject path)
+        if (_isApplyingInspector || !_viewModel.HasSelection)
         {
             return;
         }
 
-        var item = PencilDashCombo.SelectedItem as ComboBoxItem;
-        var value = item?.Tag as string ?? "solid";
-        if (string.Equals(path.Dash, value, StringComparison.Ordinal))
+        if (PencilDashCombo.SelectedItem is not ComboBoxItem item)
         {
             return;
         }
 
-        _viewModel.PushUndo();
-        path.Dash = value;
+        var value = item.Tag as string ?? "solid";
+        if (!SelectionPropertyService.ApplyDash(_viewModel.Selection, value, () => _viewModel.PushUndo()))
+        {
+            return;
+        }
+
         _pencilDash = value;
         _viewModel.MarkDirty();
     }
 
     private void FontFamilyCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isApplyingInspector || PrimarySelection is not TextObject text)
+        if (_isApplyingInspector || !_viewModel.HasSelection || FontFamilyCombo.SelectedItem is not string font)
         {
             return;
         }
 
-        if (FontFamilyCombo.SelectedItem is not string font ||
-            string.Equals(text.FontFamily, font, StringComparison.Ordinal))
+        if (!SelectionPropertyService.ApplyFontFamily(_viewModel.Selection, font, () => _viewModel.PushUndo()))
         {
             return;
         }
 
-        _viewModel.PushUndo();
-        text.FontFamily = font;
-        SaveTextStyle(text);
+        SaveSelectionTextStyles();
         _viewModel.MarkDirty();
     }
 
     private void FontSizeBox_ValueChanged(object? sender, NumericFieldValueChangedEventArgs args)
     {
-        if (_isApplyingInspector || PrimarySelection is not TextObject text || double.IsNaN(args.Value))
+        if (_isApplyingInspector || !_viewModel.HasSelection || double.IsNaN(args.Value))
         {
             return;
         }
 
-        _viewModel.PushUndo("fontSize");
-        text.FontSize = Math.Clamp(args.Value, 8, 200);
-        SaveTextStyle(text);
+        if (!SelectionPropertyService.ApplyFontSize(_viewModel.Selection, args.Value, () => _viewModel.PushUndo("fontSize")))
+        {
+            return;
+        }
+
+        SaveSelectionTextStyles();
         _viewModel.MarkDirty();
     }
 
     private void TextColorPicker_ColorChanged(ColorPicker sender, ColorChangedEventArgs args)
     {
-        if (_isApplyingInspector || DateTime.UtcNow < _colorGuardUntil || PrimarySelection is not TextObject text)
+        if (_isApplyingInspector || DateTime.UtcNow < _colorGuardUntil || !_viewModel.HasSelection)
         {
             return;
         }
 
-        ApplyTextColor(text, args.NewColor);
+        ApplySelectionTextColor(args.NewColor);
     }
 
     private void PresetTextColor_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string id } ||
             FillColorPalette.Get(id) is not { } option ||
-            PrimarySelection is not TextObject text)
+            !_viewModel.HasSelection)
         {
             return;
         }
@@ -4253,7 +4353,7 @@ public sealed partial class MainWindow : Window
         _isApplyingInspector = true;
         TextColorPicker.Color = option.Color;
         _isApplyingInspector = false;
-        ApplyTextColor(text, option.Color);
+        ApplySelectionTextColor(option.Color);
     }
 
     private void CloseTextColorFlyout_Click(object sender, RoutedEventArgs e)
@@ -4261,103 +4361,116 @@ public sealed partial class MainWindow : Window
         TextColorFlyout.Hide();
     }
 
-    private void ApplyTextColor(TextObject text, Color color)
+    private void ApplySelectionTextColor(Color color)
     {
         var value = ColorHelper.ToHex(color);
-        if (string.Equals(text.Color, value, StringComparison.OrdinalIgnoreCase))
+        if (!SelectionPropertyService.ApplyTextColor(_viewModel.Selection, value, () => _viewModel.PushUndo("textColor")))
         {
             return;
         }
 
-        _viewModel.PushUndo("textColor");
-        text.Color = value;
         TextSwatch.Background = new SolidColorBrush(color);
-        SaveTextStyle(text);
+        SaveSelectionTextStyles();
         _viewModel.MarkDirty();
     }
 
     private void FontWeightCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isApplyingInspector || PrimarySelection is not TextObject text)
+        if (_isApplyingInspector || !_viewModel.HasSelection)
         {
             return;
         }
 
         if (FontWeightCombo.SelectedItem is not ComboBoxItem { Tag: string tag } ||
-            !int.TryParse(tag, out var weight) ||
-            GetEffectiveFontWeight(text) == weight)
+            !int.TryParse(tag, out var weight))
         {
             return;
         }
 
-        _viewModel.PushUndo("fontWeight");
-        text.FontWeight = weight;
-        text.Bold = weight >= 700;
-        SaveTextStyle(text);
+        if (!SelectionPropertyService.ApplyFontWeight(_viewModel.Selection, weight, () => _viewModel.PushUndo("fontWeight")))
+        {
+            return;
+        }
+
+        SaveSelectionTextStyles();
         _viewModel.MarkDirty();
     }
 
     private void ItalicToggle_Click(object sender, RoutedEventArgs e)
     {
-        if (_isApplyingInspector || PrimarySelection is not TextObject text)
+        if (_isApplyingInspector || !_viewModel.HasSelection)
         {
             return;
         }
 
-        _viewModel.PushUndo();
-        text.Italic = ItalicToggle.IsChecked == true;
-        SaveTextStyle(text);
+        var italic = ItalicToggle.IsChecked == true;
+        if (!SelectionPropertyService.ApplyItalic(_viewModel.Selection, italic, () => _viewModel.PushUndo()))
+        {
+            return;
+        }
+
+        SaveSelectionTextStyles();
         _viewModel.MarkDirty();
     }
 
     private void UnderlineToggle_Click(object sender, RoutedEventArgs e)
     {
-        if (_isApplyingInspector || PrimarySelection is not TextObject text)
+        if (_isApplyingInspector || !_viewModel.HasSelection)
         {
             return;
         }
 
-        _viewModel.PushUndo();
-        text.Underline = UnderlineToggle.IsChecked == true;
-        SaveTextStyle(text);
+        var underline = UnderlineToggle.IsChecked == true;
+        if (!SelectionPropertyService.ApplyUnderline(_viewModel.Selection, underline, () => _viewModel.PushUndo()))
+        {
+            return;
+        }
+
+        SaveSelectionTextStyles();
         _viewModel.MarkDirty();
     }
 
     private void AlignCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isApplyingInspector || PrimarySelection is not TextObject text)
+        if (_isApplyingInspector || !_viewModel.HasSelection)
         {
             return;
         }
 
-        var item = AlignCombo.SelectedItem as ComboBoxItem;
-        var value = item?.Tag as string ?? "Left";
-        if (string.Equals(value, text.Align.ToString(), StringComparison.Ordinal))
+        if (AlignCombo.SelectedItem is not ComboBoxItem item)
         {
             return;
         }
 
-        _viewModel.PushUndo();
-        text.Align = value switch
+        var value = item.Tag as string ?? "Left";
+        var align = value switch
         {
             "Center" => TextAlign.Center,
             "Right" => TextAlign.Right,
             _ => TextAlign.Left,
         };
-        SaveTextStyle(text);
+        if (!SelectionPropertyService.ApplyTextAlign(_viewModel.Selection, align, () => _viewModel.PushUndo()))
+        {
+            return;
+        }
+
+        SaveSelectionTextStyles();
         _viewModel.MarkDirty();
     }
 
     private void LineSpacingBox_ValueChanged(object? sender, NumericFieldValueChangedEventArgs args)
     {
-        if (_isApplyingInspector || PrimarySelection is not TextObject text || double.IsNaN(args.Value))
+        if (_isApplyingInspector || !_viewModel.HasSelection || double.IsNaN(args.Value))
         {
             return;
         }
 
-        _viewModel.PushUndo("lineSpacing");
-        text.LineSpacing = Math.Clamp(args.Value, 0.8, 3);
-        SaveTextStyle(text);
+        if (!SelectionPropertyService.ApplyLineSpacing(_viewModel.Selection, args.Value, () => _viewModel.PushUndo("lineSpacing")))
+        {
+            return;
+        }
+
+        SaveSelectionTextStyles();
         _viewModel.MarkDirty();
     }
 
@@ -4396,6 +4509,61 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private List<ObjectListItem> BuildObjectListItems(string layerId)
+    {
+        var ordered = _viewModel.Document.ObjectsInLayer(layerId).Reverse().ToList();
+        var items = new List<ObjectListItem>();
+        var seenGroups = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var obj in ordered)
+        {
+            var groupId = obj.OutermostGroupId;
+            if (string.IsNullOrWhiteSpace(groupId))
+            {
+                items.Add(new ObjectListItem(
+                    Key: $"obj:{obj.Id}",
+                    Name: obj.Name,
+                    IsVisible: obj.IsVisible,
+                    IsLocked: obj.IsLocked,
+                    IsGroup: false,
+                    GroupId: null,
+                    ObjectId: obj.Id,
+                    MemberCount: 1));
+                continue;
+            }
+
+            if (!seenGroups.Add(groupId))
+            {
+                continue;
+            }
+
+            var members = GroupService.GetAllGroupMembers(_viewModel.Document, groupId);
+            if (members.Count == 0)
+            {
+                members = [obj];
+            }
+
+            items.Add(new ObjectListItem(
+                Key: $"grp:{groupId}",
+                Name: GroupService.GetGroupDisplayName(_viewModel.Document, groupId),
+                IsVisible: members.Any(m => m.IsVisible),
+                IsLocked: members.All(m => m.IsLocked),
+                IsGroup: true,
+                GroupId: groupId,
+                ObjectId: null,
+                MemberCount: members.Count));
+        }
+
+        return items;
+    }
+
+    private Layer? GetSelectedLayer()
+    {
+        return LayersList.SelectedItem is LayerListItem item
+            ? _viewModel.Document.FindLayer(item.Id)
+            : null;
+    }
+
     private void LayersList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_isApplyingInspector)
@@ -4403,7 +4571,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (LayersList.SelectedItem is Layer layer &&
+        if (GetSelectedLayer() is { } layer &&
             !string.Equals(layer.Id, _viewModel.CurrentLayerId, StringComparison.Ordinal))
         {
             _viewModel.SelectLayer(layer);
@@ -4417,7 +4585,41 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (ObjectsList.SelectedItem is SceneObject sceneObject)
+        if (ObjectsList.SelectedItem is not ObjectListItem row)
+        {
+            return;
+        }
+
+        if (row.IsGroup && row.GroupId is { } groupId)
+        {
+            if (string.Equals(GroupService.GetSingleGroupId(_viewModel.Selection), groupId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var layer = _viewModel.CurrentLayer;
+            if (layer.IsLocked || !layer.IsVisible)
+            {
+                _viewModel.SetStatus("目前圖層已鎖定或隱藏，請先解除");
+                return;
+            }
+
+            _suppressInspectorAutoSwitch = true;
+            try
+            {
+                _viewModel.SelectGroup(groupId);
+            }
+            finally
+            {
+                _suppressInspectorAutoSwitch = false;
+            }
+
+            RenderOverlay();
+            return;
+        }
+
+        if (row.ObjectId is { } objectId &&
+            _viewModel.Document.FindObject(objectId) is { } sceneObject)
         {
             if (_viewModel.Selection.Count == 1 && ReferenceEquals(_viewModel.Selection[0], sceneObject))
             {
@@ -4472,7 +4674,7 @@ public sealed partial class MainWindow : Window
 
     private async void RenameLayer_Click(object sender, RoutedEventArgs e)
     {
-        if (LayersList.SelectedItem is not Layer layer)
+        if (GetSelectedLayer() is not { } layer)
         {
             return;
         }
@@ -4501,7 +4703,7 @@ public sealed partial class MainWindow : Window
 
     private async void DeleteLayer_Click(object sender, RoutedEventArgs e)
     {
-        if (LayersList.SelectedItem is not Layer layer)
+        if (GetSelectedLayer() is not { } layer)
         {
             return;
         }
@@ -4537,7 +4739,7 @@ public sealed partial class MainWindow : Window
 
     private void LayerUp_Click(object sender, RoutedEventArgs e)
     {
-        if (LayersList.SelectedItem is Layer layer)
+        if (GetSelectedLayer() is { } layer)
         {
             _viewModel.PushUndo();
             _viewModel.MoveLayer(layer, up: true);
@@ -4546,7 +4748,7 @@ public sealed partial class MainWindow : Window
 
     private void LayerDown_Click(object sender, RoutedEventArgs e)
     {
-        if (LayersList.SelectedItem is Layer layer)
+        if (GetSelectedLayer() is { } layer)
         {
             _viewModel.PushUndo();
             _viewModel.MoveLayer(layer, up: false);
@@ -4567,31 +4769,63 @@ public sealed partial class MainWindow : Window
 
     private void ToggleObjectVisibility_Click(object sender, RoutedEventArgs e)
     {
-        if (ObjectsList.SelectedItem is SceneObject sceneObject)
+        if (ObjectsList.SelectedItem is ObjectListItem row)
         {
-            ToggleObjectVisibility(sceneObject);
+            ToggleObjectRowVisibility(row);
         }
     }
 
     private void ToggleObjectLock_Click(object sender, RoutedEventArgs e)
     {
-        if (ObjectsList.SelectedItem is SceneObject sceneObject)
+        if (ObjectsList.SelectedItem is ObjectListItem row)
         {
-            ToggleObjectLock(sceneObject);
+            ToggleObjectRowLock(row);
         }
     }
 
     private void ObjectRowVisibility_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: SceneObject sceneObject })
+        if (sender is FrameworkElement { DataContext: ObjectListItem row })
         {
-            ToggleObjectVisibility(sceneObject);
+            ToggleObjectRowVisibility(row);
         }
     }
 
     private void ObjectRowLock_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: SceneObject sceneObject })
+        if (sender is FrameworkElement { DataContext: ObjectListItem row })
+        {
+            ToggleObjectRowLock(row);
+        }
+    }
+
+    private void ToggleObjectRowVisibility(ObjectListItem row)
+    {
+        if (row.IsGroup && row.GroupId is { } groupId)
+        {
+            _viewModel.PushUndo();
+            _viewModel.ToggleGroupVisibility(groupId);
+            return;
+        }
+
+        if (row.ObjectId is { } objectId &&
+            _viewModel.Document.FindObject(objectId) is { } sceneObject)
+        {
+            ToggleObjectVisibility(sceneObject);
+        }
+    }
+
+    private void ToggleObjectRowLock(ObjectListItem row)
+    {
+        if (row.IsGroup && row.GroupId is { } groupId)
+        {
+            _viewModel.PushUndo();
+            _viewModel.ToggleGroupLock(groupId);
+            return;
+        }
+
+        if (row.ObjectId is { } objectId &&
+            _viewModel.Document.FindObject(objectId) is { } sceneObject)
         {
             ToggleObjectLock(sceneObject);
         }
@@ -4601,6 +4835,11 @@ public sealed partial class MainWindow : Window
     {
         _viewModel.PushUndo();
         sceneObject.IsVisible = !sceneObject.IsVisible;
+        if (!sceneObject.IsVisible)
+        {
+            _viewModel.Selection.Remove(sceneObject);
+        }
+
         _viewModel.MarkDirty();
     }
 
@@ -4618,7 +4857,8 @@ public sealed partial class MainWindow : Window
 
     private void LayerRowVisibility_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: Layer layer })
+        if (sender is FrameworkElement { DataContext: LayerListItem item } &&
+            _viewModel.Document.FindLayer(item.Id) is { } layer)
         {
             _viewModel.PushUndo();
             _viewModel.ToggleLayerVisibility(layer);
@@ -4627,7 +4867,8 @@ public sealed partial class MainWindow : Window
 
     private void LayerRowLock_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: Layer layer })
+        if (sender is FrameworkElement { DataContext: LayerListItem item } &&
+            _viewModel.Document.FindLayer(item.Id) is { } layer)
         {
             _viewModel.PushUndo();
             _viewModel.ToggleLayerLock(layer);
@@ -4636,7 +4877,38 @@ public sealed partial class MainWindow : Window
 
     private async void RenameObject_Click(object sender, RoutedEventArgs e)
     {
-        if (ObjectsList.SelectedItem is not SceneObject sceneObject)
+        if (ObjectsList.SelectedItem is not ObjectListItem row)
+        {
+            return;
+        }
+
+        if (row.IsGroup && row.GroupId is { } groupId)
+        {
+            var groupEditor = new TextBox { Text = row.Name, MinWidth = 280 };
+            var groupDialog = new ContentDialog
+            {
+                XamlRoot = RootGrid.XamlRoot,
+                RequestedTheme = CurrentDialogTheme,
+                Title = "重新命名群組",
+                PrimaryButtonText = "確定",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Primary,
+                Content = groupEditor,
+            };
+
+            if (await groupDialog.ShowAsync() == ContentDialogResult.Primary &&
+                !string.IsNullOrWhiteSpace(groupEditor.Text) &&
+                groupEditor.Text.Trim() != row.Name)
+            {
+                _viewModel.PushUndo();
+                _viewModel.RenameGroup(groupId, groupEditor.Text);
+            }
+
+            return;
+        }
+
+        if (row.ObjectId is not { } objectId ||
+            _viewModel.Document.FindObject(objectId) is not { } sceneObject)
         {
             return;
         }
@@ -4919,6 +5191,7 @@ public sealed partial class MainWindow : Window
         }
 
         _viewModel.NewDocument();
+        _assets.Clear();
         _autosave.Delete();
         AutosaveText.Text = string.Empty;
         HideDeleteToast();
@@ -5038,6 +5311,8 @@ public sealed partial class MainWindow : Window
                 }
             }
 
+            _assets.PruneUnused(document.Assets.Select(asset => asset.Id));
+
             _viewModel.SetDocument(document, path, resetHistory: true);
             if (addToRecent)
             {
@@ -5088,6 +5363,8 @@ public sealed partial class MainWindow : Window
                     await _assets.LoadAsync(asset, bytes);
                 }
             }
+
+            _assets.PruneUnused(document.Assets.Select(asset => asset.Id));
 
             var originalPath = !string.IsNullOrWhiteSpace(info.OriginalPath) && File.Exists(info.OriginalPath)
                 ? info.OriginalPath
@@ -5243,17 +5520,25 @@ public sealed partial class MainWindow : Window
     {
         if (sender is MenuFlyoutItem { Tag: string tag } && double.TryParse(tag, out var scale))
         {
-            await ExportPngAsync(scale);
+            await ExportRasterAsync(isJpeg: false, scale);
         }
     }
 
-    private async Task ExportPngAsync(double scale = 2.0)
+    private async void ExportJpgScale_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem { Tag: string tag } && double.TryParse(tag, out var scale))
+        {
+            await ExportRasterAsync(isJpeg: true, scale);
+        }
+    }
+
+    private async Task ExportRasterAsync(bool isJpeg, double scale = 2.0)
     {
         try
         {
             var picker = new PlatformFileSavePicker(_appWindow.Id)
             {
-                SuggestedFileName = "我的作品",
+                SuggestedFileName = GetSuggestedExportName(),
                 CommitButtonText = "匯出",
             };
 
@@ -5263,81 +5548,36 @@ public sealed partial class MainWindow : Window
                 picker.SuggestedStartFolder = pictures;
             }
 
-            picker.FileTypeChoices.Add("PNG 圖片", [".png"]);
+            if (isJpeg)
+            {
+                picker.FileTypeChoices.Add("JPG 圖片", [".jpg", ".jpeg"]);
+            }
+            else
+            {
+                picker.FileTypeChoices.Add("PNG 圖片", [".png"]);
+            }
+
             var file = await picker.PickSaveFileAsync();
             if (file is null)
             {
                 return;
             }
 
-            var document = _viewModel.Document;
-            var pixelWidth = (int)Math.Max(1, Math.Round(document.Canvas.Width * scale));
-            var pixelHeight = (int)Math.Max(1, Math.Round(document.Canvas.Height * scale));
+            var snapshot = DocumentSerializer.Deserialize(DocumentSerializer.Serialize(_viewModel.Document));
+            var assets = GetExportAssets();
+            var bytes = await Task.Run(() => isJpeg
+                ? RasterExporter.ExportJpeg(snapshot, assets, scale)
+                : RasterExporter.ExportPng(snapshot, assets, scale));
 
-            var oldTransform = SceneRoot.RenderTransform;
-            var oldShadowVisibility = PageShadow.Visibility;
-            var oldGridVisibility = GridCanvas.Visibility;
-            var oldCheckerVisibility = CheckerCanvas.Visibility;
-            var oldSelectionVisibility = OverlayCanvas.Visibility;
-            var oldPreviewVisibility = PreviewCanvas.Visibility;
-            try
-            {
-                SceneRoot.RenderTransform = new MatrixTransform { Matrix = Microsoft.UI.Xaml.Media.Matrix.Identity };
-                SceneRoot.Width = document.Canvas.Width;
-                SceneRoot.Height = document.Canvas.Height;
-                PageShadow.Visibility = Visibility.Collapsed;
-                GridCanvas.Visibility = Visibility.Collapsed;
-                CheckerCanvas.Visibility = Visibility.Collapsed;
-                OverlayCanvas.Visibility = Visibility.Collapsed;
-                PreviewCanvas.Visibility = Visibility.Collapsed;
-
-                var bitmap = new RenderTargetBitmap();
-                await bitmap.RenderAsync(SceneRoot, pixelWidth, pixelHeight);
-                var buffer = await bitmap.GetPixelsAsync();
-                var bytes = new byte[buffer.Length];
-                using (var reader = DataReader.FromBuffer(buffer))
-                {
-                    reader.ReadBytes(bytes);
-                }
-
-                using var stream = new InMemoryRandomAccessStream();
-                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
-                encoder.SetPixelData(
-                    BitmapPixelFormat.Bgra8,
-                    BitmapAlphaMode.Premultiplied,
-                    (uint)bitmap.PixelWidth,
-                    (uint)bitmap.PixelHeight,
-                    96 * scale,
-                    96 * scale,
-                    bytes);
-                await encoder.FlushAsync();
-                stream.Seek(0);
-                var encoded = new byte[(int)stream.Size];
-                using (var reader = new DataReader(stream.GetInputStreamAt(0)))
-                {
-                    await reader.LoadAsync((uint)stream.Size);
-                    reader.ReadBytes(encoded);
-                }
-
-                await File.WriteAllBytesAsync(file.Path, encoded);
-            }
-            finally
-            {
-                SceneRoot.RenderTransform = oldTransform;
-                PageShadow.Visibility = oldShadowVisibility;
-                GridCanvas.Visibility = oldGridVisibility;
-                CheckerCanvas.Visibility = oldCheckerVisibility;
-                OverlayCanvas.Visibility = oldSelectionVisibility;
-                PreviewCanvas.Visibility = oldPreviewVisibility;
-                RenderAll();
-            }
+            await File.WriteAllBytesAsync(file.Path, bytes);
 
             _viewModel.SetStatus($"已匯出 {IOPath.GetFileName(file.Path)}");
+            ShowExportToast(file.Path);
             UpdateChrome();
         }
         catch (Exception exception)
         {
-            _logger.LogError(exception, "Export failed");
+            _logger.LogError(exception, "Raster export failed");
             await ShowMessageAsync("匯出失敗", exception.Message);
         }
     }
@@ -5360,6 +5600,7 @@ public sealed partial class MainWindow : Window
             var svg = SvgExporter.Export(_viewModel.Document, GetExportAssets());
             await File.WriteAllTextAsync(file.Path, svg, new UTF8Encoding(false));
             _viewModel.SetStatus($"已匯出 {IOPath.GetFileName(file.Path)}");
+            ShowExportToast(file.Path);
             UpdateChrome();
         }
         catch (Exception exception)
@@ -5387,6 +5628,7 @@ public sealed partial class MainWindow : Window
             var pdf = PdfExporter.Export(_viewModel.Document, GetExportAssets());
             await File.WriteAllBytesAsync(file.Path, pdf);
             _viewModel.SetStatus($"已匯出 {IOPath.GetFileName(file.Path)}");
+            ShowExportToast(file.Path);
             UpdateChrome();
         }
         catch (Exception exception)
@@ -5466,6 +5708,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowDeleteToast(int count)
     {
+        HideExportToast();
         DeleteToastText.Text = count == 1 ? "已刪除 1 個物件" : $"已刪除 {count} 個物件";
         DeleteToast.Visibility = Visibility.Visible;
         _deleteToastTimer.Stop();
@@ -5487,6 +5730,53 @@ public sealed partial class MainWindow : Window
     private void DeleteToastClose_Click(object sender, RoutedEventArgs e)
     {
         HideDeleteToast();
+    }
+
+    private void ShowExportToast(string filePath)
+    {
+        HideDeleteToast();
+        _lastExportedFilePath = filePath;
+        var fileName = IOPath.GetFileName(filePath);
+        ExportToastText.Text = $"已匯出 {fileName}（點擊開啟檔案）";
+        ExportToast.Visibility = Visibility.Visible;
+        _exportToastTimer.Stop();
+        _exportToastTimer.Start();
+    }
+
+    private void HideExportToast()
+    {
+        _exportToastTimer.Stop();
+        ExportToast.Visibility = Visibility.Collapsed;
+    }
+
+    private async void ExportToastOpen_Click(object sender, RoutedEventArgs e)
+    {
+        var path = _lastExportedFilePath;
+        HideExportToast();
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            _viewModel.SetStatus("找不到剛剛匯出的檔案");
+            UpdateChrome();
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(path)
+            {
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "Unable to open exported file {Path}", path);
+            await ShowMessageAsync("無法開啟檔案", exception.Message);
+        }
+    }
+
+    private void ExportToastClose_Click(object sender, RoutedEventArgs e)
+    {
+        HideExportToast();
     }
 
     // ---------------------------------------------------------------- clipboard
@@ -5612,7 +5902,7 @@ public sealed partial class MainWindow : Window
         if (IsKeyDown(VirtualKey.Control))
         {
             if (IsTextInputFocused() &&
-                e.Key is VirtualKey.C or VirtualKey.V or VirtualKey.X or VirtualKey.A or VirtualKey.Z or VirtualKey.Y or VirtualKey.D)
+                e.Key is VirtualKey.C or VirtualKey.V or VirtualKey.X or VirtualKey.A or VirtualKey.Z or VirtualKey.Y or VirtualKey.D or VirtualKey.G)
             {
                 return;
             }
@@ -5656,6 +5946,17 @@ public sealed partial class MainWindow : Window
                     break;
                 case VirtualKey.A:
                     SelectAllObjects();
+                    break;
+                case VirtualKey.G:
+                    if (IsKeyDown(VirtualKey.Shift))
+                    {
+                        UngroupSelection();
+                    }
+                    else
+                    {
+                        GroupSelection();
+                    }
+
                     break;
                 case VirtualKey.Number0:
                 case VirtualKey.NumberPad0:
@@ -5913,6 +6214,49 @@ public sealed partial class MainWindow : Window
         DeleteSelection();
     }
 
+    private void GroupMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        GroupSelection();
+    }
+
+    private void UngroupMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        UngroupSelection();
+    }
+
+    private void GroupSelection()
+    {
+        if (!_viewModel.CanGroupSelection)
+        {
+            return;
+        }
+
+        ExitPolygonEditMode();
+        _viewModel.PushUndo();
+        if (_viewModel.GroupSelection())
+        {
+            _viewModel.SetStatus($"已將 {_viewModel.Selection.Count} 個物件設為群組");
+            UpdateInspector();
+            UpdateChrome();
+        }
+    }
+
+    private void UngroupSelection()
+    {
+        if (!_viewModel.CanUngroupSelection)
+        {
+            return;
+        }
+
+        _viewModel.PushUndo();
+        if (_viewModel.UngroupSelection())
+        {
+            _viewModel.SetStatus("已取消群組");
+            UpdateInspector();
+            UpdateChrome();
+        }
+    }
+
     private void SelectAllMenuItem_Click(object sender, RoutedEventArgs e)
     {
         SelectAllObjects();
@@ -5931,6 +6275,7 @@ public sealed partial class MainWindow : Window
 
     private void SelectAllObjects()
     {
+        ExitPolygonEditMode();
         _viewModel.SelectMany(_viewModel.Document.OrderedObjects().Where(o =>
         {
             var layer = _viewModel.Document.FindLayer(o.LayerId);
@@ -6178,6 +6523,7 @@ public sealed partial class MainWindow : Window
             "編輯",
             "　Ctrl+Z 復原　Ctrl+Y / Ctrl+Shift+Z 重做",
             "　Ctrl+C 複製　Ctrl+V 貼上　Ctrl+X 剪下　Ctrl+D 再製",
+            "　Ctrl+G 群組　Ctrl+Shift+G 取消群組",
             "　Ctrl+A 全選　Delete 刪除　Esc 取消／取消選取　Tab 切換物件",
             "",
             "工具",

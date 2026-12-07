@@ -1,3 +1,6 @@
+using MyDrawVector.Core.Export;
+using MyDrawVector.Core.Geometry;
+
 namespace MyDrawVector.Core.Models;
 
 public sealed class PathObject : SceneObject
@@ -9,6 +12,10 @@ public sealed class PathObject : SceneObject
     public double StrokeWidth { get; set; } = 3;
 
     public string Dash { get; set; } = "solid";
+
+    public override RectD WorldBounds => Points.Count == 0
+        ? Transform.GetBounds()
+        : BoundsFromLocalPoints(ExportGeometry.BuildFreehandPoints(this));
 
     public override bool ContainsLocal(PointD local)
     {

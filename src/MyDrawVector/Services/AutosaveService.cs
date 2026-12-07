@@ -36,28 +36,35 @@ public sealed class AutosaveService
 
     public bool HasRecoverable => File.Exists(DocumentPath) && File.Exists(MetadataPath);
 
-    public async Task SaveAsync(
+    public Task SaveAsync(
         Document document,
         IReadOnlyDictionary<string, StoredImage> images,
         string? originalPath,
         bool isDirty)
     {
-        Directory.CreateDirectory(_folder);
+        var (documentJson, assetInfos) = DocumentPackageService.CreateSnapshot(document, pruneUnusedAssets: true);
         var assets = images.ToDictionary(
             pair => pair.Key,
             pair => pair.Value.Data,
             StringComparer.OrdinalIgnoreCase);
-        await DocumentPackageService.SaveAsync(document, assets, DocumentPath);
 
-        var info = new AutosaveInfo
+        return Task.Run(async () =>
         {
-            OriginalPath = originalPath,
-            SavedAt = DateTime.Now,
-            IsDirty = isDirty,
-        };
-        var temp = MetadataPath + ".tmp";
-        await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(info, JsonOptions));
-        File.Move(temp, MetadataPath, true);
+            Directory.CreateDirectory(_folder);
+            await DocumentPackageService.SaveSnapshotAsync(documentJson, assetInfos, assets, DocumentPath)
+                .ConfigureAwait(false);
+
+            var info = new AutosaveInfo
+            {
+                OriginalPath = originalPath,
+                SavedAt = DateTime.Now,
+                IsDirty = isDirty,
+            };
+            var temp = MetadataPath + ".tmp";
+            await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(info, JsonOptions))
+                .ConfigureAwait(false);
+            File.Move(temp, MetadataPath, true);
+        });
     }
 
     public AutosaveInfo? LoadInfo()

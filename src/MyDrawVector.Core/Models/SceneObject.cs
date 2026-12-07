@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json.Serialization;
 using MyDrawVector.Core.Geometry;
 
@@ -27,8 +28,55 @@ public abstract class SceneObject
 
     public bool IsLocked { get; set; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? GroupIds { get; set; }
+
     [JsonIgnore]
-    public RectD WorldBounds => Transform.GetBounds();
+    public string? OutermostGroupId => GroupIds is { Count: > 0 } ? GroupIds[^1] : null;
+
+    [JsonIgnore]
+    public virtual RectD WorldBounds => Transform.GetBounds();
+
+    protected RectD BoundsFromLocalPoints(IReadOnlyList<PointD> localPoints)
+    {
+        if (localPoints.Count == 0)
+        {
+            return Transform.GetBounds();
+        }
+
+        var matrix = Transform.ToMatrix();
+        var first = Vector2.Transform(new Vector2((float)localPoints[0].X, (float)localPoints[0].Y), matrix);
+        double minX = first.X;
+        double maxX = first.X;
+        double minY = first.Y;
+        double maxY = first.Y;
+
+        for (var i = 1; i < localPoints.Count; i++)
+        {
+            var pt = Vector2.Transform(new Vector2((float)localPoints[i].X, (float)localPoints[i].Y), matrix);
+            if (pt.X < minX)
+            {
+                minX = pt.X;
+            }
+
+            if (pt.X > maxX)
+            {
+                maxX = pt.X;
+            }
+
+            if (pt.Y < minY)
+            {
+                minY = pt.Y;
+            }
+
+            if (pt.Y > maxY)
+            {
+                maxY = pt.Y;
+            }
+        }
+
+        return new RectD(minX, minY, maxX - minX, maxY - minY);
+    }
 
     public PointD ToLocal(PointD world)
     {
@@ -63,5 +111,6 @@ public abstract class SceneObject
         target.Opacity = Opacity;
         target.IsVisible = IsVisible;
         target.IsLocked = IsLocked;
+        target.GroupIds = GroupIds is { Count: > 0 } ? [.. GroupIds] : null;
     }
 }

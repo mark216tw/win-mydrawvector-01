@@ -1,4 +1,3 @@
-using System.Numerics;
 using MyDrawVector.Core.Models;
 
 namespace MyDrawVector.Core.Geometry;
@@ -203,16 +202,13 @@ public static class PolygonGeometry
             ? polygon.Vertices.Select(v => v.JointId).ToList()
             : null;
 
-        var angle = (float)(polygon.Transform.Rotation * Math.PI / 180.0);
-        var rotScale = Matrix3x2.CreateScale(polygon.Transform.FlipH ? -1f : 1f, polygon.Transform.FlipV ? -1f : 1f)
-            * Matrix3x2.CreateRotation(angle);
+        var radians = polygon.Transform.Rotation * Math.PI / 180.0;
+        var cos = Math.Cos(radians);
+        var sin = Math.Sin(radians);
+        var flipX = polygon.Transform.FlipH ? -1.0 : 1.0;
+        var flipY = polygon.Transform.FlipV ? -1.0 : 1.0;
 
-        if (!Matrix3x2.Invert(rotScale, out var invRotScale))
-        {
-            invRotScale = Matrix3x2.Identity;
-        }
-
-        var unshifted = new Vector2[worldPoints.Count];
+        var unshifted = new PointD[worldPoints.Count];
         var minX = double.PositiveInfinity;
         var minY = double.PositiveInfinity;
         var maxX = double.NegativeInfinity;
@@ -220,12 +216,17 @@ public static class PolygonGeometry
 
         for (var i = 0; i < worldPoints.Count; i++)
         {
-            var v = Vector2.Transform(new Vector2((float)worldPoints[i].X, (float)worldPoints[i].Y), invRotScale);
-            unshifted[i] = v;
-            if (v.X < minX) minX = v.X;
-            if (v.Y < minY) minY = v.Y;
-            if (v.X > maxX) maxX = v.X;
-            if (v.Y > maxY) maxY = v.Y;
+            var wx = worldPoints[i].X;
+            var wy = worldPoints[i].Y;
+            var rx = (wx * cos) + (wy * sin);
+            var ry = (-wx * sin) + (wy * cos);
+            var ux = rx * flipX;
+            var uy = ry * flipY;
+            unshifted[i] = new PointD(ux, uy);
+            if (ux < minX) minX = ux;
+            if (uy < minY) minY = uy;
+            if (ux > maxX) maxX = ux;
+            if (uy > maxY) maxY = uy;
         }
 
         var spanX = maxX - minX;
@@ -233,11 +234,15 @@ public static class PolygonGeometry
         var newWidth = Math.Max(1.0, spanX);
         var newHeight = Math.Max(1.0, spanY);
 
-        var uCenter = new Vector2((float)((minX + maxX) / 2.0), (float)((minY + maxY) / 2.0));
-        var newCenter = Vector2.Transform(uCenter, rotScale);
+        var uCenterX = (minX + maxX) / 2.0;
+        var uCenterY = (minY + maxY) / 2.0;
+        var fx = uCenterX * flipX;
+        var fy = uCenterY * flipY;
+        var newCenterX = (fx * cos) - (fy * sin);
+        var newCenterY = (fx * sin) + (fy * cos);
 
-        polygon.Transform.CenterX = newCenter.X;
-        polygon.Transform.CenterY = newCenter.Y;
+        polygon.Transform.CenterX = newCenterX;
+        polygon.Transform.CenterY = newCenterY;
         polygon.Transform.Width = newWidth;
         polygon.Transform.Height = newHeight;
 

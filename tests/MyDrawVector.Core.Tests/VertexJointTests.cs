@@ -294,6 +294,68 @@ public sealed class VertexJointTests
         Assert.Equal(map["old"], second.Vertices[0].JointId);
     }
 
+    [Fact]
+    public void BreakExternalJoints_PreservesInternalJointsAndBreaksExternalOnly()
+    {
+        var document = Document.CreateDefault();
+        var first = AddPolygon(
+            document,
+            new PointD(0, 0),
+            new PointD(100, 0),
+            new PointD(50, 100));
+        var second = AddPolygon(
+            document,
+            new PointD(100, 0),
+            new PointD(200, 0),
+            new PointD(150, 100));
+        var outside = AddPolygon(
+            document,
+            new PointD(200, 0),
+            new PointD(300, 0),
+            new PointD(250, 100));
+        first.Vertices[1].JointId = "internal";
+        second.Vertices[0].JointId = "internal";
+        second.Vertices[1].JointId = "external";
+        outside.Vertices[0].JointId = "external";
+
+        Assert.True(VertexJointService.BreakExternalJoints(document, [first, second]));
+        Assert.Equal("internal", first.Vertices[1].JointId);
+        Assert.Equal("internal", second.Vertices[0].JointId);
+        Assert.Null(second.Vertices[1].JointId);
+        Assert.Equal("external", outside.Vertices[0].JointId);
+        Assert.False(VertexJointService.BreakExternalJoints(document, [first, second]));
+    }
+
+    [Fact]
+    public void BreakExternalJoints_ThreeWayJoint_KeepsInternalPairWeldedWithNewId()
+    {
+        var document = Document.CreateDefault();
+        var first = AddPolygon(
+            document,
+            new PointD(0, 0),
+            new PointD(100, 0),
+            new PointD(50, 100));
+        var second = AddPolygon(
+            document,
+            new PointD(100, 0),
+            new PointD(200, 0),
+            new PointD(150, 100));
+        var outside = AddPolygon(
+            document,
+            new PointD(100, 0),
+            new PointD(120, -80),
+            new PointD(80, -80));
+        first.Vertices[1].JointId = "shared";
+        second.Vertices[0].JointId = "shared";
+        outside.Vertices[0].JointId = "shared";
+
+        Assert.True(VertexJointService.BreakExternalJoints(document, [first, second]));
+        Assert.NotNull(first.Vertices[1].JointId);
+        Assert.Equal(first.Vertices[1].JointId, second.Vertices[0].JointId);
+        Assert.NotEqual("shared", first.Vertices[1].JointId);
+        Assert.Equal("shared", outside.Vertices[0].JointId);
+    }
+
     private static PolygonObject AddPolygon(Document document, params PointD[] worldPoints)
     {
         var polygon = new PolygonObject

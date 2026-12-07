@@ -114,24 +114,55 @@ public static class ExportGeometry
 
     private static void AddRegularPolygon(List<PointD> points, double width, double height, int count)
     {
-        var rx = width / 2;
-        var ry = height / 2;
+        var raw = new List<PointD>(count);
         for (var i = 0; i < count; i++)
         {
             var angle = (-Math.PI / 2) + (i * 2 * Math.PI / count);
-            points.Add(new PointD(rx + (rx * Math.Cos(angle)), ry + (ry * Math.Sin(angle))));
+            raw.Add(new PointD(Math.Cos(angle), Math.Sin(angle)));
         }
+
+        AddNormalizedPoints(points, raw, width, height);
     }
 
     private static void AddStar(List<PointD> points, double width, double height, int pointsCount)
     {
-        var rx = width / 2;
-        var ry = height / 2;
+        var raw = new List<PointD>(pointsCount * 2);
         for (var i = 0; i < pointsCount * 2; i++)
         {
             var angle = (-Math.PI / 2) + (i * Math.PI / pointsCount);
             var factor = i % 2 == 0 ? 1.0 : 0.42;
-            points.Add(new PointD(rx + (rx * factor * Math.Cos(angle)), ry + (ry * factor * Math.Sin(angle))));
+            raw.Add(new PointD(factor * Math.Cos(angle), factor * Math.Sin(angle)));
+        }
+
+        AddNormalizedPoints(points, raw, width, height);
+    }
+
+    private static void AddNormalizedPoints(List<PointD> target, List<PointD> raw, double width, double height)
+    {
+        if (raw.Count == 0)
+        {
+            return;
+        }
+
+        var minX = raw[0].X;
+        var maxX = raw[0].X;
+        var minY = raw[0].Y;
+        var maxY = raw[0].Y;
+        for (var i = 1; i < raw.Count; i++)
+        {
+            minX = Math.Min(minX, raw[i].X);
+            maxX = Math.Max(maxX, raw[i].X);
+            minY = Math.Min(minY, raw[i].Y);
+            maxY = Math.Max(maxY, raw[i].Y);
+        }
+
+        var spanX = Math.Max(1e-6, maxX - minX);
+        var spanY = Math.Max(1e-6, maxY - minY);
+        foreach (var point in raw)
+        {
+            target.Add(new PointD(
+                (point.X - minX) / spanX * width,
+                (point.Y - minY) / spanY * height));
         }
     }
 }

@@ -4,6 +4,35 @@
 
 ---
 
+## 2026-12-07 - v1.17.4
+
+### 目標
+整合自 1.14.0 起累積的效能優化、群組編輯、多選屬性、圖片匯出與縮放穩定性修正，發行 v1.17.4 並同步文件。
+
+### 變更
+- `Directory.Build.props`：版本更新為 1.17.4（`AssemblyVersion` 1.17.0.0、`FileVersion` 1.17.4.0）。
+- `Directory.Packages.props`、`MyDrawVector.csproj`：Windows App SDK 改為模組化引用（`WinUI`、`Runtime`、`DWrite`），移除未使用元件。
+- `src/MyDrawVector.Core`：新增 `Editing`、`RasterExporter`、`GroupScaleSession`、`GroupInfo`；群組與多選外框、幾何頂點正規化、共用點縮放、歷史壓縮與資產清理同步調整。
+- `src/MyDrawVector`：新增 `CanvasOverlayRenderer`、`LayerListItem`、`ObjectListItem`；群組操作、多選屬性、JPG 匯出、匯出完成提示與圖層清單整合至 `MainWindow` 與 `EditorViewModel`。
+- `tests/MyDrawVector.Core.Tests`：新增群組、選取屬性、匯出、幾何與復原相關測試。
+- `RELEASE_NOTES.md`、`CHANGELOG.md`、`README.md`、`docs/DEVELOPMENT.md`、`docs/PORTABLE_README.txt`：同步版本、下載檔名與更新重點。
+- `src/MyDrawVector/app.manifest`：`assemblyIdentity` 版本同步為 1.17.4.0。
+
+### 問題與解法
+- 群組與多選縮放時，旋轉多邊形或小元件因個別夾限而裂開；改以世界座標頂點直接套用縮放，並統一整組最小縮放比例。
+- 群組縮放需保留群組內部共用點、只解除連到外部的共用點，避免破壞群組內吸附關係。
+- 建置時舊的 Debug 執行個體鎖住 `MyDrawVector.Core.dll`，結束該程序後重新建置即恢復正常。
+
+### 待辦
+- 尚未實機驗證 ARM64、Windows 10 1809、高 DPI 與高對比。
+
+### 驗證
+- `dotnet build MyDrawVector.slnx -c Debug`：0 警告、0 錯誤。
+- `dotnet test tests\MyDrawVector.Core.Tests\MyDrawVector.Core.Tests.csproj -c Debug`：103 項通過。
+- `dotnet format MyDrawVector.slnx --verify-no-changes`：通過。
+
+---
+
 ## 2026-12-01 - v1.13.0
 
 ### 目標
@@ -15,8 +44,6 @@
 - `src/MyDrawVector/MainWindow.xaml.cs`：整體移動在 `Alt` 期間解除選取多邊形的共用點，不再透過 `JointTranslationSession` 帶動相連圖形。
 - `tests/MyDrawVector.Core.Tests/VertexJointTests.cs`：新增 `MoveMember` 只移動指定頂點、不影響夥伴圖形的測試。
 - `README.md`、`CHANGELOG.md`、`RELEASE_NOTES.md`、`docs/USER_GUIDE.md`、`docs/FEATURE_SPEC.md`、`docs/ARCHITECTURE.md`：同步補充 `Alt` 會解除共用點。
-- `docs/DEVELOPMENT.md`：更新對應版本、zip 範例與版本規則範例為 1.13.0。
-- `src/MyDrawVector/app.manifest`：`assemblyIdentity` 版本同步為 1.13.0.0。
 - 版本更新為 1.13.0（`AssemblyVersion` 1.13.0.0）。
 
 ### 問題與解法
