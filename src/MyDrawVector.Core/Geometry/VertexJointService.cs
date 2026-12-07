@@ -424,17 +424,27 @@ public static class VertexJointService
 
     public static Dictionary<string, string> CreateJointIdMap(IEnumerable<PolygonObject> polygons)
     {
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var polygon in polygons)
         {
             foreach (var vertex in polygon.Vertices)
             {
-                if (string.IsNullOrEmpty(vertex.JointId) || map.ContainsKey(vertex.JointId))
+                if (string.IsNullOrEmpty(vertex.JointId))
                 {
                     continue;
                 }
 
-                map[vertex.JointId] = Guid.NewGuid().ToString("N");
+                counts.TryGetValue(vertex.JointId, out var count);
+                counts[vertex.JointId] = count + 1;
+            }
+        }
+
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (jointId, count) in counts)
+        {
+            if (count >= 2)
+            {
+                map[jointId] = Guid.NewGuid().ToString("N");
             }
         }
 
@@ -447,10 +457,14 @@ public static class VertexJointService
         {
             foreach (var vertex in polygon.Vertices)
             {
-                if (vertex.JointId is not null && map.TryGetValue(vertex.JointId, out var remapped))
+                if (vertex.JointId is null)
                 {
-                    vertex.JointId = remapped;
+                    continue;
                 }
+
+                vertex.JointId = map.TryGetValue(vertex.JointId, out var remapped)
+                    ? remapped
+                    : null;
             }
         }
     }
@@ -511,24 +525,26 @@ public sealed class JointTranslationSession
                         continue;
                     }
 
-                    if (!partners.TryGetValue(candidate, out var state))
-                    {
-                        state = new PartnerState
-                        {
-                            Polygon = candidate,
-                            WorldPoints = PolygonGeometry.GetWorldVertices(candidate),
-                            SmoothFlags = candidate.Vertices.Select(v => v.IsSmooth).ToList(),
-                            JointIds = candidate.Vertices.Select(v => v.JointId).ToList(),
-                        };
-                        partners[candidate] = state;
-                    }
-
                     for (var j = 0; j < candidate.Vertices.Count; j++)
                     {
-                        if (string.Equals(candidate.Vertices[j].JointId, jointId, StringComparison.Ordinal))
+                        if (!string.Equals(candidate.Vertices[j].JointId, jointId, StringComparison.Ordinal))
                         {
-                            state.Targets[j] = worldVertices[i];
+                            continue;
                         }
+
+                        if (!partners.TryGetValue(candidate, out var state))
+                        {
+                            state = new PartnerState
+                            {
+                                Polygon = candidate,
+                                WorldPoints = PolygonGeometry.GetWorldVertices(candidate),
+                                SmoothFlags = candidate.Vertices.Select(v => v.IsSmooth).ToList(),
+                                JointIds = candidate.Vertices.Select(v => v.JointId).ToList(),
+                            };
+                            partners[candidate] = state;
+                        }
+
+                        state.Targets[j] = worldVertices[i];
                     }
                 }
             }

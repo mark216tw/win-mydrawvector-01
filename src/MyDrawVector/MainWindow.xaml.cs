@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Numerics;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Extensions.Logging;
@@ -1963,21 +1964,19 @@ public sealed partial class MainWindow : Window
 
                 break;
             case DragMode.Move:
-                if (!_moveGestureArmed)
+                if (!TryArmDragGesture(screenPoint))
                 {
-                    var ddx = screenPoint.X - _dragStartScreen.X;
-                    var ddy = screenPoint.Y - _dragStartScreen.Y;
-                    if (ddx * ddx + ddy * ddy < MoveDragThreshold * MoveDragThreshold)
-                    {
-                        break;
-                    }
-
-                    _moveGestureArmed = true;
+                    break;
                 }
 
                 MoveSelection(worldPoint);
                 break;
             case DragMode.Resize:
+                if (!TryArmDragGesture(screenPoint))
+                {
+                    break;
+                }
+
                 var lockAspect = _isGroupTransform
                     ? IsKeyDown(VirtualKey.Shift)
                     : _dragObject is ImageObject
@@ -1986,6 +1985,11 @@ public sealed partial class MainWindow : Window
                 ResizeSelection(worldPoint, lockAspect);
                 break;
             case DragMode.Rotate:
+                if (!TryArmDragGesture(screenPoint))
+                {
+                    break;
+                }
+
                 RotateSelection(worldPoint, IsKeyDown(VirtualKey.Shift));
                 break;
             case DragMode.Marquee:
@@ -2299,9 +2303,33 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private bool TryArmDragGesture(Point screenPoint)
+    {
+        if (_moveGestureArmed)
+        {
+            return true;
+        }
+
+        var ddx = screenPoint.X - _dragStartScreen.X;
+        var ddy = screenPoint.Y - _dragStartScreen.Y;
+        if ((ddx * ddx) + (ddy * ddy) < MoveDragThreshold * MoveDragThreshold)
+        {
+            return false;
+        }
+
+        _moveGestureArmed = true;
+        return true;
+    }
+
     private static bool BreakPolygonJoints(SceneObject item)
     {
         return item is PolygonObject polygon && VertexJointService.BreakJoints(polygon);
+    }
+
+    private bool BreakExternalSelectionJoints()
+    {
+        var selectedPolygons = _viewModel.Selection.OfType<PolygonObject>().ToList();
+        return VertexJointService.BreakExternalJoints(_viewModel.Document, selectedPolygons);
     }
 
     private void BreakJointsForMoveIfNeeded()
@@ -3673,56 +3701,80 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        _viewModel.PushUndo();
+        var normalizedTarget = ObjectTransform.NormalizeAngle(angle);
         var brokeJoints = false;
+        var brokeExternalOnly = false;
         if (_viewModel.Selection.Count > 1)
         {
             var bounds = _viewModel.GetSelectionBounds();
             var pivot = new PointD(bounds.CenterX, bounds.CenterY);
-            var normalizedTarget = ObjectTransform.NormalizeAngle(angle);
 
             if (GroupService.GetSingleGroupId(_viewModel.Selection) is { } groupId)
             {
                 var groupInfo = _viewModel.Document.GetOrCreateGroup(groupId);
                 var delta = ObjectTransform.NormalizeAngle(normalizedTarget - groupInfo.Rotation);
-                if (delta > 0.0001 && delta < 359.9999)
+                if (delta <= 0.0001 || delta >= 359.9999)
                 {
-                    foreach (var item in _viewModel.Selection)
-                    {
-                        brokeJoints |= BreakPolygonJoints(item);
-                        item.Transform.RotateAround(pivot, delta);
-                    }
+                    return;
+                }
+
+                _viewModel.PushUndo();
+                brokeJoints = BreakExternalSelectionJoints();
+                brokeExternalOnly = true;
+                foreach (var item in _viewModel.Selection)
+                {
+                    item.Transform.RotateAround(pivot, delta);
                 }
 
                 groupInfo.Rotation = normalizedTarget;
             }
             else if (normalizedTarget > 0.0001)
             {
+                _viewModel.PushUndo();
+                brokeJoints = BreakExternalSelectionJoints();
+                brokeExternalOnly = true;
                 foreach (var item in _viewModel.Selection)
                 {
-                    brokeJoints |= BreakPolygonJoints(item);
                     item.Transform.RotateAround(pivot, normalizedTarget);
                 }
             }
             else
             {
+                var anyRotated = _viewModel.Selection.Any(
+                    item => ObjectTransform.NormalizeAngle(item.Transform.Rotation) is > 0.0001 and < 359.9999);
+                if (!anyRotated)
+                {
+                    return;
+                }
+
+                _viewModel.PushUndo();
                 foreach (var item in _viewModel.Selection)
                 {
-                    brokeJoints |= BreakPolygonJoints(item);
-                    item.Transform.Rotation = 0;
+                    if (ObjectTransform.NormalizeAngle(item.Transform.Rotation) is > 0.0001 and < 359.9999)
+                    {
+                        brokeJoints |= BreakPolygonJoints(item);
+                        item.Transform.Rotation = 0;
+                    }
                 }
             }
         }
         else
         {
             var item = _viewModel.Selection[0];
+            var delta = ObjectTransform.NormalizeAngle(normalizedTarget - item.Transform.Rotation);
+            if (delta <= 0.0001 || delta >= 359.9999)
+            {
+                return;
+            }
+
+            _viewModel.PushUndo();
             brokeJoints |= BreakPolygonJoints(item);
-            item.Transform.Rotation = ObjectTransform.NormalizeAngle(angle);
+            item.Transform.Rotation = normalizedTarget;
         }
 
         if (brokeJoints)
         {
-            _viewModel.SetStatus("旋轉圖形時已解除共用點");
+            _viewModel.SetStatus(brokeExternalOnly ? "旋轉群組時已解除外部共用點" : "旋轉圖形時已解除共用點");
         }
 
         _viewModel.MarkDirty();
@@ -3737,12 +3789,14 @@ public sealed partial class MainWindow : Window
 
         _viewModel.PushUndo();
         var brokeJoints = false;
+        var brokeExternalOnly = false;
         if (_viewModel.Selection.Count > 1)
         {
             var pivotX = _viewModel.GetSelectionBounds().CenterX;
+            brokeJoints = BreakExternalSelectionJoints();
+            brokeExternalOnly = true;
             foreach (var item in _viewModel.Selection)
             {
-                brokeJoints |= BreakPolygonJoints(item);
                 item.Transform.FlipHorizontalAround(pivotX);
             }
 
@@ -3761,7 +3815,7 @@ public sealed partial class MainWindow : Window
 
         if (brokeJoints)
         {
-            _viewModel.SetStatus("翻轉圖形時已解除共用點");
+            _viewModel.SetStatus(brokeExternalOnly ? "翻轉群組時已解除外部共用點" : "翻轉圖形時已解除共用點");
         }
 
         _viewModel.MarkDirty();
@@ -3776,12 +3830,14 @@ public sealed partial class MainWindow : Window
 
         _viewModel.PushUndo();
         var brokeJoints = false;
+        var brokeExternalOnly = false;
         if (_viewModel.Selection.Count > 1)
         {
             var pivotY = _viewModel.GetSelectionBounds().CenterY;
+            brokeJoints = BreakExternalSelectionJoints();
+            brokeExternalOnly = true;
             foreach (var item in _viewModel.Selection)
             {
-                brokeJoints |= BreakPolygonJoints(item);
                 item.Transform.FlipVerticalAround(pivotY);
             }
 
@@ -3800,7 +3856,7 @@ public sealed partial class MainWindow : Window
 
         if (brokeJoints)
         {
-            _viewModel.SetStatus("翻轉圖形時已解除共用點");
+            _viewModel.SetStatus(brokeExternalOnly ? "翻轉群組時已解除外部共用點" : "翻轉圖形時已解除共用點");
         }
 
         _viewModel.MarkDirty();
@@ -3820,13 +3876,15 @@ public sealed partial class MainWindow : Window
 
         _viewModel.PushUndo();
         var brokeJoints = false;
+        var brokeExternalOnly = false;
         if (_viewModel.Selection.Count > 1)
         {
             var bounds = _viewModel.GetSelectionBounds();
             var pivot = new PointD(bounds.CenterX, bounds.CenterY);
+            brokeJoints = BreakExternalSelectionJoints();
+            brokeExternalOnly = true;
             foreach (var item in _viewModel.Selection)
             {
-                brokeJoints |= BreakPolygonJoints(item);
                 item.Transform.RotateAround(pivot, 90);
             }
 
@@ -3845,7 +3903,7 @@ public sealed partial class MainWindow : Window
 
         if (brokeJoints)
         {
-            _viewModel.SetStatus("旋轉圖形時已解除共用點");
+            _viewModel.SetStatus(brokeExternalOnly ? "旋轉群組時已解除外部共用點" : "旋轉圖形時已解除共用點");
         }
 
         _viewModel.MarkDirty();
@@ -6177,10 +6235,9 @@ public sealed partial class MainWindow : Window
 
     private static bool IsKeyDown(VirtualKey key)
     {
-        if (key == VirtualKey.Menu &&
-            (GetAsyncKeyState((int)VirtualKey.Menu) & 0x8000) != 0)
+        if (key == VirtualKey.Menu)
         {
-            return true;
+            return (GetAsyncKeyState((int)VirtualKey.Menu) & 0x8000) != 0;
         }
 
         return InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
@@ -6482,10 +6539,20 @@ public sealed partial class MainWindow : Window
 
     private async void About_Click(object sender, RoutedEventArgs e)
     {
-        var version = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+        var assembly = typeof(App).Assembly;
+        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        var version = !string.IsNullOrWhiteSpace(informational)
+            ? informational.Split('+')[0]
+            : assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version
+                ?? assembly.GetName().Version?.ToString(3)
+                ?? "1.0.0";
+        var fileVersion = assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version;
+        var versionLine = string.IsNullOrWhiteSpace(fileVersion)
+            ? $"MyDrawVector（我的向量畫布）{version}"
+            : $"MyDrawVector（我的向量畫布）{version}（{fileVersion}）";
         await ShowMessageAsync(
             "關於 MyDrawVector",
-            $"MyDrawVector（我的向量畫布）{version}\n\n" +
+            $"{versionLine}\n\n" +
             "給國小、國中、高中學生的向量繪圖工具。\n" +
             "所有作品與圖片都只留在本機，不會上傳網路。\n\n" +
             "檔案格式：.mydraw（ZIP：JSON + 圖片）\n" +

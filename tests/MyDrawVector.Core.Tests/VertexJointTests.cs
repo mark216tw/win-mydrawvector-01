@@ -356,6 +356,82 @@ public sealed class VertexJointTests
         Assert.Equal("shared", outside.Vertices[0].JointId);
     }
 
+    [Fact]
+    public void JointTranslationSession_ExcludesUnrelatedPolygonsFromAffectedPartners()
+    {
+        var document = Document.CreateDefault();
+        var moved = AddPolygon(
+            document,
+            new PointD(0, 0),
+            new PointD(100, 0),
+            new PointD(50, 100));
+        var partner = AddPolygon(
+            document,
+            new PointD(100, 0),
+            new PointD(200, 0),
+            new PointD(150, 100));
+        var unrelated = AddPolygon(
+            document,
+            new PointD(300, 0),
+            new PointD(400, 0),
+            new PointD(350, 100));
+        moved.Vertices[1].JointId = "shared";
+        partner.Vertices[0].JointId = "shared";
+
+        var session = JointTranslationSession.Create(document, [moved]);
+        Assert.NotNull(session);
+        Assert.Single(session.AffectedPolygons);
+        Assert.Same(partner, session.AffectedPolygons[0]);
+
+        var moveSnap = MoveSnapSession.Create(document, [moved], session.AffectedPolygons);
+        Assert.NotNull(moveSnap);
+        Assert.Single(moveSnap.TargetPolygons);
+        Assert.Same(unrelated, moveSnap.TargetPolygons[0]);
+    }
+
+    [Fact]
+    public void JointTranslationSession_ReturnsNullWhenMovedPolygonOnlyHasOrphanJoint()
+    {
+        var document = Document.CreateDefault();
+        var moved = AddPolygon(
+            document,
+            new PointD(0, 0),
+            new PointD(100, 0),
+            new PointD(50, 100));
+        var unrelated = AddPolygon(
+            document,
+            new PointD(300, 0),
+            new PointD(400, 0),
+            new PointD(350, 100));
+        moved.Vertices[1].JointId = "orphan";
+
+        var session = JointTranslationSession.Create(document, [moved]);
+        Assert.Null(session);
+
+        var moveSnap = MoveSnapSession.Create(document, [moved]);
+        Assert.NotNull(moveSnap);
+        Assert.Single(moveSnap.TargetPolygons);
+        Assert.Same(unrelated, moveSnap.TargetPolygons[0]);
+    }
+
+    [Fact]
+    public void JointIdMap_ClearsOrphanJointIdsOnSingleClone()
+    {
+        var document = Document.CreateDefault();
+        var single = AddPolygon(
+            document,
+            new PointD(0, 0),
+            new PointD(100, 0),
+            new PointD(50, 100));
+        single.Vertices[1].JointId = "external-only";
+
+        var map = VertexJointService.CreateJointIdMap([single]);
+        Assert.Empty(map);
+
+        VertexJointService.ApplyJointIdMap([single], map);
+        Assert.Null(single.Vertices[1].JointId);
+    }
+
     private static PolygonObject AddPolygon(Document document, params PointD[] worldPoints)
     {
         var polygon = new PolygonObject

@@ -1174,7 +1174,7 @@ public sealed partial class MainWindow
             var isSmooth = polygon.Vertices[i].IsSmooth;
             var isSelected = i == _selectedVertexIndex;
             var isHovered = i == _hoveredVertexIndex;
-            var isJoint = !string.IsNullOrEmpty(polygon.Vertices[i].JointId);
+            var isJoint = VertexJointService.HasJointMembers(_viewModel.Document, polygon, i);
             AddVertexHandleVisual(sp, isSmooth, isSelected, isHovered, isJoint);
         }
 
@@ -1284,9 +1284,11 @@ public sealed partial class MainWindow
             return;
         }
 
-        if (_editingPolygon.Vertices[_selectedVertexIndex].JointId is null)
+        if (!VertexJointService.HasJointMembers(_viewModel.Document, _editingPolygon, _selectedVertexIndex))
         {
+            VertexJointService.Unweld(_editingPolygon, _selectedVertexIndex);
             _viewModel.SetStatus("此頂點沒有共用點");
+            RenderOverlay();
             return;
         }
 

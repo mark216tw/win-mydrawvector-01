@@ -4,6 +4,34 @@
 
 ---
 
+## 2026-12-07 - v1.17.5
+
+### 目標
+修正多邊形頂點吸附與共用點偶發失效或被誤拆的問題。
+
+### 變更
+- `src/MyDrawVector.Core/Geometry/VertexJointService.cs`：
+  - 修正 `JointTranslationSession.Create` 未比對 `JointId` 就先將所有可編輯多邊形加入 `partners`，導致 `MoveSnapSession` 排除所有目標而失去邊線吸附的問題。
+  - 調整 `CreateJointIdMap`／`ApplyJointIdMap`，只重映出現兩次以上的內部共用點，並清除複製／貼上產生的孤立 `JointId`。
+- `src/MyDrawVector/MainWindow.xaml.cs`：
+  - `IsKeyDown(VirtualKey.Menu)` 改直接回傳 `GetAsyncKeyState` 結果，避免 `Alt+Tab` 後 WinUI 鍵盤狀態卡在 `Down` 導致所有吸附失效並一拖就拆共用點。
+  - 為 `Resize`／`Rotate` 加入與 `Move` 相同的拖曳門檻（`TryArmDragGesture`），避免誤點控制點就立即清空共用點。
+  - 工具列／屬性面板的旋轉與翻轉在多選／群組時改用 `BreakExternalJoints` 保留內部共用點，且角度未變更時不拆共用點。
+  - `About_Click` 改讀 `AssemblyInformationalVersionAttribute`（去除 `+` 後綴）與 `AssemblyFileVersionAttribute`，修正「關於」對話框顯示 `AssemblyVersion`（1.17.0）而非實際修訂版號（1.17.5）的問題。
+- `src/MyDrawVector/app.manifest`：`assemblyIdentity` 版本同步為 1.17.5.0。
+- `src/MyDrawVector/MainWindow.Polygon.cs`：頂點橘點顯示與「解除共用點」改以 `VertexJointService.HasJointMembers` 判斷，避免孤立 `JointId` 殘留誤導。
+- `tests/MyDrawVector.Core.Tests/VertexJointTests.cs`：新增 `JointTranslationSession` 夥伴過濾、孤立 `JointId` 與單一複製清除孤立 `JointId` 測試。
+- `Directory.Build.props`：版本更新為 1.17.5（`FileVersion` 1.17.5.0）。
+
+### 問題與解法
+- 有 `JointId` 的多邊形移動時無法吸附其他邊線 → `JointTranslationSession.Create` 先建立 `PartnerState` 再比對 `JointId`，使 `AffectedPolygons` 包含全部多邊形並被 `MoveSnapSession` 排除；改為命中 `JointId` 後才加入 `partners`。
+- `Alt+Tab` 後所有頂點／邊線／格線吸附失效 → `IsKeyDown(VirtualKey.Menu)` 在 `GetAsyncKeyState` 為 false 時仍落回可能卡死的 `GetKeyStateForCurrentThread`；改為直接回傳 `GetAsyncKeyState`。
+
+### 待辦
+- 尚未實機驗證 ARM64、Windows 10 1809、高 DPI 與高對比。
+
+---
+
 ## 2026-12-07 - v1.17.4
 
 ### 目標
