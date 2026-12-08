@@ -4,6 +4,38 @@
 
 ---
 
+## 2026-12-08 - v1.17.6
+
+### 目標
+統一多邊形在頂點編輯模式下有無啟用填色的整體拖曳與共用點連動／Alt 解除行為，同時維持未選取時空心圖形可點穿下層物件。
+
+### 變更
+- `src/MyDrawVector.Core/Models/PolygonObject.cs`：新增 `HitTestIncludingInterior`，保留 `ContainsLocal` 未填色只測邊線的行為。
+- `src/MyDrawVector/MainWindow.Polygon.cs`：`HandlePolygonEditPointerPressed` 改用 `HitTestIncludingInterior`，讓未填色多邊形在頂點編輯模式下可拖曳內部移動、連動共用點或按 `Alt` 解除共用點；`UpdatePolygonPath` 改用共用 `ApplyStrokeStyle`。
+- `src/MyDrawVector/MainWindow.*.cs`：將 6,646 行的 `MainWindow.xaml.cs` 依職責拆分為 `MainWindow.xaml.cs`、`MainWindow.Rendering.cs`、`MainWindow.Interaction.cs`、`MainWindow.Inspector.cs`、`MainWindow.Layers.cs`、`MainWindow.Files.cs`、`MainWindow.Commands.cs`。
+- `src/MyDrawVector/MainWindow.Rendering.cs`：
+  - `BuildShapeGeometry`／`BuildFreehandGeometry` 改直接複用 `ExportGeometry`，移除 ~150 行重複幾何計算與重複 `GetEffectiveFontWeight`。
+  - `UpdateTextBlock` 快取 `FontFamily`、`ApplyStrokeStyle` 避免重複配置 `DoubleCollection`、`UpdatePage` 快取頁面尺寸與背景。
+  - `RenderAll` 新增 `VisualRenderState` 增量渲染快取（比對內容／變形／顯示／ZIndex 雜湊），未變動物件直接跳過 `UpdateVisual` 與 `PathGeometry` 重建，並重用 scratch 集合降低 GC 壓力；手勢期間直接更新視覺時同步使快取失效。
+- `src/MyDrawVector/Controls/ColorSwatchButton.xaml(.cs)` 與 `MainWindow.xaml`／`MainWindow.Inspector.cs`：抽出共用選色按鈕控制項並延遲建立 20 色預設色票（首次展開 Flyout 才建立，減少啟動配置 80 個控制項），`MainWindow.xaml` 精簡 214 行，同時補齊鉛筆選色器的主題同步。
+- `src/MyDrawVector/MainWindow.Inspector.cs`：合併 `FlipHorizontal_Click`／`FlipVertical_Click` 為 `FlipSelection`，合併四組 `Preset*Color_Click`／`ColorChanged` 樣板並改用 `ColorHelper.Brush`。
+- `src/MyDrawVector/Helpers/ColorHelper.cs`：`FromHex` 改用 `ReadOnlySpan<char>` 零配置解析，`Brush` 優先直接命中快取。
+- `src/MyDrawVector.Core/Editing/SelectionPropertyService.cs`：以泛型 `ApplyTo<TObject>` 與 `Aggregate<T>` 精簡重複屬性套用與彙總邏輯。
+- `src/MyDrawVector/ViewModels/EditorViewModel.cs`：合併 `DuplicateSelection`／`PasteClones` 為共用 `InsertClones`，移除 `AddObject` 空判斷。
+- `tests/MyDrawVector.Core.Tests/PolygonTests.cs`：補測未填色多邊形的 `HitTestIncludingInterior`（含鎖定狀態）。
+- `Directory.Build.props`：版本更新為 1.17.6（`FileVersion` 1.17.6.0）。
+- `src/MyDrawVector/app.manifest`：`assemblyIdentity` 版本同步為 1.17.6.0。
+- `CHANGELOG.md`、`RELEASE_NOTES.md`、`README.md`、`docs/DEVELOPMENT.md`、`docs/PORTABLE_README.txt`：同步 1.17.6 版本號、下載檔名與更新說明。
+
+### 問題與解法
+- 未啟用填色的多邊形在編輯模式下點內部會退出編輯、點邊線又先被 `HitTestPolygonEdge` 攔截加點，無法觸發 `BeginMoveGesture` 連動／拆開共用點 → 編輯模式改用幾何內部命中（忽略 `IsFilled`）。
+- WinUI 3 中對既有的 `MatrixTransform` 直接改寫 `.Matrix` 不會可靠觸發 Composition 視覺更新，導致圖案留在畫布左上角 `(0, 0)` → `UpdateVisualTransform` 改回指派新的 `MatrixTransform`，並於直接更新視覺時同步清除 `_visualStates` 該物件快取避免復原時狀態不同步。
+
+### 待辦
+- 尚未實機驗證 ARM64、Windows 10 1809、高 DPI 與高對比。
+
+---
+
 ## 2026-12-07 - v1.17.5
 
 ### 目標

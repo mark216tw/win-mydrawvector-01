@@ -15,32 +15,46 @@ public static class ColorHelper
             return Colors.Black;
         }
 
-        var hex = value.Trim();
-        if (hex.StartsWith('#'))
+        var hex = value.AsSpan().Trim();
+        if (hex.StartsWith("#"))
         {
             hex = hex[1..];
         }
 
         if (hex.Length == 3)
         {
-            hex = string.Concat(hex.Select(c => new string(c, 2)));
-        }
+            Span<char> expanded = stackalloc char[6];
+            expanded[0] = expanded[1] = hex[0];
+            expanded[2] = expanded[3] = hex[1];
+            expanded[4] = expanded[5] = hex[2];
+            if (byte.TryParse(expanded[..2], System.Globalization.NumberStyles.HexNumber, null, out var r3) &&
+                byte.TryParse(expanded[2..4], System.Globalization.NumberStyles.HexNumber, null, out var g3) &&
+                byte.TryParse(expanded[4..6], System.Globalization.NumberStyles.HexNumber, null, out var b3))
+            {
+                return Color.FromArgb(255, r3, g3, b3);
+            }
 
-        if (hex.Length == 6)
-        {
-            hex = "FF" + hex;
-        }
-
-        if (hex.Length != 8 ||
-            !byte.TryParse(hex[..2], System.Globalization.NumberStyles.HexNumber, null, out var a) ||
-            !byte.TryParse(hex[2..4], System.Globalization.NumberStyles.HexNumber, null, out var r) ||
-            !byte.TryParse(hex[4..6], System.Globalization.NumberStyles.HexNumber, null, out var g) ||
-            !byte.TryParse(hex[6..8], System.Globalization.NumberStyles.HexNumber, null, out var b))
-        {
             return Colors.Black;
         }
 
-        return Color.FromArgb(a, r, g, b);
+        if (hex.Length == 6 &&
+            byte.TryParse(hex[..2], System.Globalization.NumberStyles.HexNumber, null, out var r6) &&
+            byte.TryParse(hex[2..4], System.Globalization.NumberStyles.HexNumber, null, out var g6) &&
+            byte.TryParse(hex[4..6], System.Globalization.NumberStyles.HexNumber, null, out var b6))
+        {
+            return Color.FromArgb(255, r6, g6, b6);
+        }
+
+        if (hex.Length == 8 &&
+            byte.TryParse(hex[..2], System.Globalization.NumberStyles.HexNumber, null, out var a) &&
+            byte.TryParse(hex[2..4], System.Globalization.NumberStyles.HexNumber, null, out var r) &&
+            byte.TryParse(hex[4..6], System.Globalization.NumberStyles.HexNumber, null, out var g) &&
+            byte.TryParse(hex[6..8], System.Globalization.NumberStyles.HexNumber, null, out var b))
+        {
+            return Color.FromArgb(a, r, g, b);
+        }
+
+        return Colors.Black;
     }
 
     public static string ToHex(Color color)
@@ -50,7 +64,19 @@ public static class ColorHelper
 
     public static SolidColorBrush Brush(string? value)
     {
+        if (!string.IsNullOrEmpty(value) && BrushCache.TryGetValue(value, out var direct))
+        {
+            return direct;
+        }
+
         var color = FromHex(value);
-        return BrushCache.GetOrAdd(ToHex(color), _ => new SolidColorBrush(color));
+        var key = ToHex(color);
+        var brush = BrushCache.GetOrAdd(key, _ => new SolidColorBrush(color));
+        if (!string.IsNullOrEmpty(value) && !string.Equals(value, key, StringComparison.OrdinalIgnoreCase))
+        {
+            BrushCache.TryAdd(value, brush);
+        }
+
+        return brush;
     }
 }

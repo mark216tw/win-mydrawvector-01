@@ -267,10 +267,6 @@ public sealed partial class EditorViewModel : ObservableObject
         sceneObject.LayerId = CurrentLayer.Id;
         sceneObject.ZIndex = _document.NextZIndex(CurrentLayer.Id);
         _document.Objects.Add(sceneObject);
-        if (sceneObject is ImageObject image && _document.FindAsset(image.AssetId) is null)
-        {
-            // The window adds the asset metadata before calling this method.
-        }
 
         if (select)
         {
@@ -310,7 +306,21 @@ public sealed partial class EditorViewModel : ObservableObject
             return;
         }
 
-        var clones = CloneSelection();
+        InsertClones(CloneSelection(), offset: 12);
+    }
+
+    public void PasteClones(IReadOnlyList<SceneObject> source)
+    {
+        if (source.Count == 0)
+        {
+            return;
+        }
+
+        InsertClones(source.Select(item => item.Clone()).ToList(), offset: 16);
+    }
+
+    private void InsertClones(List<SceneObject> clones, double offset)
+    {
         GroupService.RemapGroupIds(_document, clones);
         var clonePolygons = clones.OfType<PolygonObject>().ToList();
         VertexJointService.ApplyJointIdMap(clonePolygons, VertexJointService.CreateJointIdMap(clonePolygons));
@@ -318,8 +328,8 @@ public sealed partial class EditorViewModel : ObservableObject
         {
             clone.Id = Guid.NewGuid().ToString("N");
             clone.Name = CreateDefaultName(clone);
-            clone.Transform.CenterX += 12;
-            clone.Transform.CenterY += 12;
+            clone.Transform.CenterX += offset;
+            clone.Transform.CenterY += offset;
             clone.LayerId = CurrentLayer.Id;
             clone.ZIndex = _document.NextZIndex(CurrentLayer.Id);
             _document.Objects.Add(clone);
@@ -331,47 +341,6 @@ public sealed partial class EditorViewModel : ObservableObject
             foreach (var clone in clones)
             {
                 Selection.Add(clone);
-            }
-        });
-
-        MarkDirty();
-    }
-
-    public void PasteClones(IReadOnlyList<SceneObject> source)
-    {
-        if (source.Count == 0)
-        {
-            return;
-        }
-
-        var pasted = new List<SceneObject>();
-        var pastedPolygons = source.OfType<PolygonObject>().ToList();
-        var jointIdMap = VertexJointService.CreateJointIdMap(pastedPolygons);
-        foreach (var item in source)
-        {
-            var clone = item.Clone();
-            clone.Id = Guid.NewGuid().ToString("N");
-            clone.Name = CreateDefaultName(clone);
-            clone.Transform.CenterX += 16;
-            clone.Transform.CenterY += 16;
-            clone.LayerId = CurrentLayer.Id;
-            clone.ZIndex = _document.NextZIndex(CurrentLayer.Id);
-            if (clone is PolygonObject polygon)
-            {
-                VertexJointService.ApplyJointIdMap([polygon], jointIdMap);
-            }
-
-            _document.Objects.Add(clone);
-            pasted.Add(clone);
-        }
-
-        GroupService.RemapGroupIds(_document, pasted);
-        BatchSelectionUpdate(() =>
-        {
-            Selection.Clear();
-            foreach (var item in pasted)
-            {
-                Selection.Add(item);
             }
         });
 

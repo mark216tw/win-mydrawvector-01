@@ -1,7 +1,7 @@
 # MyDrawVector 開發與發行指南
 
 - 文件版本：1.0
-- 對應軟體版本：1.17.5
+- 對應軟體版本：1.17.6
 - 適用對象：開發者、貢獻者、發行維護者
 
 ---
@@ -152,10 +152,10 @@ dotnet publish src\MyDrawVector\MyDrawVector.csproj -c Release -r win-arm64 --se
 
 ```powershell
 Compress-Archive -Path publish\MyDrawVector-portable-win-x64\* `
-  -DestinationPath MyDrawVector-1.17.5-portable-win-x64.zip -Force
+  -DestinationPath MyDrawVector-1.17.6-portable-win-x64.zip -Force
 
 Compress-Archive -Path publish\MyDrawVector-portable-win-arm64\* `
-  -DestinationPath MyDrawVector-1.17.5-portable-win-arm64.zip -Force
+  -DestinationPath MyDrawVector-1.17.6-portable-win-arm64.zip -Force
 ```
 
 建議在 zip 內附上可攜版使用說明，並確認解壓縮後 `MyDrawVector.exe` 位於根目錄。
@@ -178,9 +178,9 @@ Compress-Archive -Path publish\MyDrawVector-portable-win-arm64\* `
 版本集中在 `Directory.Build.props`：
 
 ```xml
-<Version>1.17.5</Version>
+<Version>1.17.6</Version>
 <AssemblyVersion>1.17.0.0</AssemblyVersion>
-<FileVersion>1.17.5.0</FileVersion>
+<FileVersion>1.17.6.0</FileVersion>
 ```
 
 - `Version`：`主.副.修`，每次功能變更遞增。

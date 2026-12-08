@@ -85,18 +85,7 @@ public sealed partial class MainWindow
     {
         path.Data = BuildPolygonGeometry(polygon);
         path.Fill = polygon.IsFilled ? ColorHelper.Brush(polygon.Fill) : null;
-        path.Stroke = polygon.IsStroked ? ColorHelper.Brush(polygon.Stroke) : null;
-        path.StrokeThickness = Math.Max(0, polygon.StrokeWidth);
-        path.StrokeDashArray = polygon.Dash switch
-        {
-            "dash" => new DoubleCollection { 4, 2 },
-            "dot" => new DoubleCollection { 1, 1 },
-            _ => null,
-        };
-        path.StrokeStartLineCap = PenLineCap.Round;
-        path.StrokeEndLineCap = PenLineCap.Round;
-        path.StrokeLineJoin = PenLineJoin.Round;
-        path.StrokeDashCap = PenLineCap.Round;
+        ApplyStrokeStyle(path, polygon.Stroke, polygon.IsStroked, polygon.StrokeWidth, polygon.Dash);
     }
 
     private static Geometry BuildPolygonGeometry(PolygonObject polygon)
@@ -784,7 +773,7 @@ public sealed partial class MainWindow
             return true;
         }
 
-        if (polygon.HitTest(world))
+        if (polygon.HitTestIncludingInterior(world))
         {
             _selectedVertexIndex = -1;
             _hoveredVertexIndex = -1;

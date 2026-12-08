@@ -143,6 +143,11 @@ public sealed class PolygonTests
         polygon.IsFilled = false;
         Assert.False(polygon.ContainsLocal(new PointD(50, 50)));
         Assert.True(polygon.ContainsLocal(new PointD(50, 1)));
+        Assert.True(polygon.HitTestIncludingInterior(new PointD(50, 50)));
+        Assert.False(polygon.HitTestIncludingInterior(new PointD(150, 50)));
+
+        polygon.IsLocked = true;
+        Assert.False(polygon.HitTestIncludingInterior(new PointD(50, 50)));
     }
 
     [Fact]

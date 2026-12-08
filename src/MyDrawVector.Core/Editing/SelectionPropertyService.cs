@@ -480,20 +480,12 @@ public static class SelectionPropertyService
     public static bool ApplyFontFamily(
         IReadOnlyList<SceneObject> selection,
         string fontFamily,
-        Action? onBeforeFirstChange = null)
-    {
-        var changed = false;
-        foreach (var item in selection)
-        {
-            if (item is TextObject text && !string.Equals(text.FontFamily, fontFamily, StringComparison.Ordinal))
-            {
-                NotifyOnce(ref changed, onBeforeFirstChange);
-                text.FontFamily = fontFamily;
-            }
-        }
-
-        return changed;
-    }
+        Action? onBeforeFirstChange = null) =>
+        ApplyTo<TextObject>(
+            selection,
+            text => !string.Equals(text.FontFamily, fontFamily, StringComparison.Ordinal),
+            text => text.FontFamily = fontFamily,
+            onBeforeFirstChange);
 
     public static bool ApplyFontSize(
         IReadOnlyList<SceneObject> selection,
@@ -501,109 +493,66 @@ public static class SelectionPropertyService
         Action? onBeforeFirstChange = null)
     {
         var clamped = Math.Clamp(fontSize, 8, 200);
-        var changed = false;
-        foreach (var item in selection)
-        {
-            if (item is TextObject text && Math.Abs(text.FontSize - clamped) > Epsilon)
-            {
-                NotifyOnce(ref changed, onBeforeFirstChange);
-                text.FontSize = clamped;
-            }
-        }
-
-        return changed;
+        return ApplyTo<TextObject>(
+            selection,
+            text => Math.Abs(text.FontSize - clamped) > Epsilon,
+            text => text.FontSize = clamped,
+            onBeforeFirstChange);
     }
 
     public static bool ApplyFontWeight(
         IReadOnlyList<SceneObject> selection,
         int weight,
-        Action? onBeforeFirstChange = null)
-    {
-        var changed = false;
-        foreach (var item in selection)
-        {
-            if (item is TextObject text && GetEffectiveFontWeight(text) != weight)
+        Action? onBeforeFirstChange = null) =>
+        ApplyTo<TextObject>(
+            selection,
+            text => GetEffectiveFontWeight(text) != weight,
+            text =>
             {
-                NotifyOnce(ref changed, onBeforeFirstChange);
                 text.FontWeight = weight;
                 text.Bold = weight >= 700;
-            }
-        }
-
-        return changed;
-    }
+            },
+            onBeforeFirstChange);
 
     public static bool ApplyTextColor(
         IReadOnlyList<SceneObject> selection,
         string hexColor,
-        Action? onBeforeFirstChange = null)
-    {
-        var changed = false;
-        foreach (var item in selection)
-        {
-            if (item is TextObject text && !string.Equals(text.Color, hexColor, StringComparison.OrdinalIgnoreCase))
-            {
-                NotifyOnce(ref changed, onBeforeFirstChange);
-                text.Color = hexColor;
-            }
-        }
-
-        return changed;
-    }
+        Action? onBeforeFirstChange = null) =>
+        ApplyTo<TextObject>(
+            selection,
+            text => !string.Equals(text.Color, hexColor, StringComparison.OrdinalIgnoreCase),
+            text => text.Color = hexColor,
+            onBeforeFirstChange);
 
     public static bool ApplyItalic(
         IReadOnlyList<SceneObject> selection,
         bool italic,
-        Action? onBeforeFirstChange = null)
-    {
-        var changed = false;
-        foreach (var item in selection)
-        {
-            if (item is TextObject text && text.Italic != italic)
-            {
-                NotifyOnce(ref changed, onBeforeFirstChange);
-                text.Italic = italic;
-            }
-        }
-
-        return changed;
-    }
+        Action? onBeforeFirstChange = null) =>
+        ApplyTo<TextObject>(
+            selection,
+            text => text.Italic != italic,
+            text => text.Italic = italic,
+            onBeforeFirstChange);
 
     public static bool ApplyUnderline(
         IReadOnlyList<SceneObject> selection,
         bool underline,
-        Action? onBeforeFirstChange = null)
-    {
-        var changed = false;
-        foreach (var item in selection)
-        {
-            if (item is TextObject text && text.Underline != underline)
-            {
-                NotifyOnce(ref changed, onBeforeFirstChange);
-                text.Underline = underline;
-            }
-        }
-
-        return changed;
-    }
+        Action? onBeforeFirstChange = null) =>
+        ApplyTo<TextObject>(
+            selection,
+            text => text.Underline != underline,
+            text => text.Underline = underline,
+            onBeforeFirstChange);
 
     public static bool ApplyTextAlign(
         IReadOnlyList<SceneObject> selection,
         TextAlign align,
-        Action? onBeforeFirstChange = null)
-    {
-        var changed = false;
-        foreach (var item in selection)
-        {
-            if (item is TextObject text && text.Align != align)
-            {
-                NotifyOnce(ref changed, onBeforeFirstChange);
-                text.Align = align;
-            }
-        }
-
-        return changed;
-    }
+        Action? onBeforeFirstChange = null) =>
+        ApplyTo<TextObject>(
+            selection,
+            text => text.Align != align,
+            text => text.Align = align,
+            onBeforeFirstChange);
 
     public static bool ApplyLineSpacing(
         IReadOnlyList<SceneObject> selection,
@@ -611,13 +560,27 @@ public static class SelectionPropertyService
         Action? onBeforeFirstChange = null)
     {
         var clamped = Math.Clamp(lineSpacing, 0.8, 3);
+        return ApplyTo<TextObject>(
+            selection,
+            text => Math.Abs(text.LineSpacing - clamped) > Epsilon,
+            text => text.LineSpacing = clamped,
+            onBeforeFirstChange);
+    }
+
+    private static bool ApplyTo<TObject>(
+        IReadOnlyList<SceneObject> selection,
+        Func<TObject, bool> needsChange,
+        Action<TObject> apply,
+        Action? onBeforeFirstChange)
+        where TObject : SceneObject
+    {
         var changed = false;
         foreach (var item in selection)
         {
-            if (item is TextObject text && Math.Abs(text.LineSpacing - clamped) > Epsilon)
+            if (item is TObject typed && needsChange(typed))
             {
                 NotifyOnce(ref changed, onBeforeFirstChange);
-                text.LineSpacing = clamped;
+                apply(typed);
             }
         }
 
@@ -679,81 +642,39 @@ public static class SelectionPropertyService
         _ => "solid",
     };
 
-    private static PropertyState<double> AggregateDouble(IReadOnlyList<SceneObject> items, Func<SceneObject, double> selector)
+    private static PropertyState<T> Aggregate<T>(
+        IReadOnlyList<SceneObject> items,
+        Func<SceneObject, T> selector,
+        Func<T, T, bool> equals)
     {
         var first = selector(items[0]);
         for (var i = 1; i < items.Count; i++)
         {
             var current = selector(items[i]);
-            if (Math.Abs(current - first) > Epsilon)
+            if (!equals(current, first))
             {
-                return PropertyState<double>.Mixed(first, current);
+                return PropertyState<T>.Mixed(first, current);
             }
         }
 
-        return PropertyState<double>.Uniform(first);
+        return PropertyState<T>.Uniform(first);
     }
 
-    private static PropertyState<int> AggregateInt(IReadOnlyList<SceneObject> items, Func<SceneObject, int> selector)
-    {
-        var first = selector(items[0]);
-        for (var i = 1; i < items.Count; i++)
-        {
-            var current = selector(items[i]);
-            if (current != first)
-            {
-                return PropertyState<int>.Mixed(first, current);
-            }
-        }
+    private static PropertyState<double> AggregateDouble(IReadOnlyList<SceneObject> items, Func<SceneObject, double> selector) =>
+        Aggregate(items, selector, (a, b) => Math.Abs(a - b) <= Epsilon);
 
-        return PropertyState<int>.Uniform(first);
-    }
+    private static PropertyState<int> AggregateInt(IReadOnlyList<SceneObject> items, Func<SceneObject, int> selector) =>
+        Aggregate(items, selector, (a, b) => a == b);
 
-    private static PropertyState<bool> AggregateBool(IReadOnlyList<SceneObject> items, Func<SceneObject, bool> selector)
-    {
-        var first = selector(items[0]);
-        for (var i = 1; i < items.Count; i++)
-        {
-            var current = selector(items[i]);
-            if (current != first)
-            {
-                return PropertyState<bool>.Mixed(first, current);
-            }
-        }
+    private static PropertyState<bool> AggregateBool(IReadOnlyList<SceneObject> items, Func<SceneObject, bool> selector) =>
+        Aggregate(items, selector, (a, b) => a == b);
 
-        return PropertyState<bool>.Uniform(first);
-    }
-
-    private static PropertyState<string> AggregateString(IReadOnlyList<SceneObject> items, Func<SceneObject, string> selector)
-    {
-        var first = selector(items[0]);
-        for (var i = 1; i < items.Count; i++)
-        {
-            var current = selector(items[i]);
-            if (!string.Equals(current, first, StringComparison.OrdinalIgnoreCase))
-            {
-                return PropertyState<string>.Mixed(first, current);
-            }
-        }
-
-        return PropertyState<string>.Uniform(first);
-    }
+    private static PropertyState<string> AggregateString(IReadOnlyList<SceneObject> items, Func<SceneObject, string> selector) =>
+        Aggregate(items, selector, (a, b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase));
 
     private static PropertyState<TEnum> AggregateEnum<TEnum>(IReadOnlyList<SceneObject> items, Func<SceneObject, TEnum> selector)
-        where TEnum : struct, Enum
-    {
-        var first = selector(items[0]);
-        for (var i = 1; i < items.Count; i++)
-        {
-            var current = selector(items[i]);
-            if (!EqualityComparer<TEnum>.Default.Equals(current, first))
-            {
-                return PropertyState<TEnum>.Mixed(first, current);
-            }
-        }
-
-        return PropertyState<TEnum>.Uniform(first);
-    }
+        where TEnum : struct, Enum =>
+        Aggregate(items, selector, EqualityComparer<TEnum>.Default.Equals);
 
     private static bool IsTransparentHex(string hex)
     {

@@ -35,7 +35,22 @@ public sealed class PolygonObject : SceneObject
         }
     }
 
+    public bool HitTestIncludingInterior(PointD world)
+    {
+        if (!IsVisible || IsLocked)
+        {
+            return false;
+        }
+
+        return ContainsLocal(ToLocal(world), includeInterior: true);
+    }
+
     public override bool ContainsLocal(PointD local)
+    {
+        return ContainsLocal(local, includeInterior: IsFilled);
+    }
+
+    private bool ContainsLocal(PointD local, bool includeInterior)
     {
         if (Vertices.Count < 3 || Transform.Width <= 0 || Transform.Height <= 0)
         {
@@ -43,7 +58,7 @@ public sealed class PolygonObject : SceneObject
         }
 
         var segments = PolygonGeometry.BuildSegments(this);
-        if (IsFilled)
+        if (includeInterior)
         {
             var polyline = PolygonGeometry.FlattenSegments(segments);
             if (PolygonGeometry.IsPointInside(local, polyline))

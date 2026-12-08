@@ -522,120 +522,14 @@
                                     <StackPanel x:Name="ShapeSection" Spacing="8" Visibility="Collapsed">
                                         <TextBlock x:Name="ShapeSectionHeader" FontWeight="SemiBold" Text="圖形樣式" />
                                         <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <Button x:Name="FillColorButton" Style="{StaticResource CommandButtonStyle}">
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <Border x:Name="FillSwatch" Width="18" Height="18" CornerRadius="3" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" />
-                                                    <TextBlock Text="填色" />
-                                                </StackPanel>
-                                                <Button.Flyout>
-                                                    <Flyout x:Name="FillColorFlyout">
-                                                        <StackPanel Spacing="6">
-                                                            <Grid ColumnSpacing="8">
-                                                                <Grid.ColumnDefinitions>
-                                                                    <ColumnDefinition Width="*" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                </Grid.ColumnDefinitions>
-                                                                <TextBlock
-                                                                    x:Uid="PresetFillColorsLabel"
-                                                                    VerticalAlignment="Center"
-                                                                    FontWeight="SemiBold"
-                                                                    Text="預設顏色" />
-                                                                <Button
-                                                                    x:Uid="CloseColorFlyout"
-                                                                    Grid.Column="1"
-                                                                    AutomationProperties.Name="關閉選色視窗"
-                                                                    Click="CloseFillColorFlyout_Click"
-                                                                    Style="{StaticResource RowIconButtonStyle}"
-                                                                    ToolTipService.ToolTip="關閉">
-                                                                    <FontIcon FontSize="12" Glyph="&#xE711;" />
-                                                                </Button>
-                                                            </Grid>
-                                                            <Grid x:Name="FillPresetGrid" ColumnSpacing="2" RowSpacing="2">
-                                                                <Grid.ColumnDefinitions>
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                </Grid.ColumnDefinitions>
-                                                                <Grid.RowDefinitions>
-                                                                    <RowDefinition Height="Auto" />
-                                                                    <RowDefinition Height="Auto" />
-                                                                    <RowDefinition Height="Auto" />
-                                                                    <RowDefinition Height="Auto" />
-                                                                </Grid.RowDefinitions>
-                                                            </Grid>
-                                                            <ColorPicker
-                                                                x:Name="FillColorPicker"
-                                                                Width="312"
-                                                                IsAlphaEnabled="True"
-                                                                IsAlphaTextInputVisible="False"
-                                                                IsColorChannelTextInputVisible="False"
-                                                                IsColorPreviewVisible="False"
-                                                                IsHexInputVisible="False"
-                                                                IsMoreButtonVisible="False"
-                                                                ColorChanged="FillColorPicker_ColorChanged" />
-                                                        </StackPanel>
-                                                    </Flyout>
-                                                </Button.Flyout>
-                                            </Button>
-                                            <Button x:Name="StrokeColorButton" Style="{StaticResource CommandButtonStyle}">
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <Border x:Name="StrokeSwatch" Width="18" Height="18" CornerRadius="3" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" />
-                                                    <TextBlock Text="邊框" />
-                                                </StackPanel>
-                                                <Button.Flyout>
-                                                    <Flyout x:Name="StrokeColorFlyout">
-                                                        <StackPanel Spacing="6">
-                                                            <Grid ColumnSpacing="8">
-                                                                <Grid.ColumnDefinitions>
-                                                                    <ColumnDefinition Width="*" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                </Grid.ColumnDefinitions>
-                                                                <TextBlock
-                                                                    x:Uid="PresetStrokeColorsLabel"
-                                                                    VerticalAlignment="Center"
-                                                                    FontWeight="SemiBold"
-                                                                    Text="預設顏色" />
-                                                                <Button
-                                                                    x:Uid="CloseColorFlyout"
-                                                                    Grid.Column="1"
-                                                                    AutomationProperties.Name="關閉選色視窗"
-                                                                    Click="CloseStrokeColorFlyout_Click"
-                                                                    Style="{StaticResource RowIconButtonStyle}"
-                                                                    ToolTipService.ToolTip="關閉">
-                                                                    <FontIcon FontSize="12" Glyph="&#xE711;" />
-                                                                </Button>
-                                                            </Grid>
-                                                            <Grid x:Name="StrokePresetGrid" ColumnSpacing="2" RowSpacing="2">
-                                                                <Grid.ColumnDefinitions>
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                </Grid.ColumnDefinitions>
-                                                                <Grid.RowDefinitions>
-                                                                    <RowDefinition Height="Auto" />
-                                                                    <RowDefinition Height="Auto" />
-                                                                    <RowDefinition Height="Auto" />
-                                                                    <RowDefinition Height="Auto" />
-                                                                </Grid.RowDefinitions>
-                                                            </Grid>
-                                                            <ColorPicker
-                                                                x:Name="StrokeColorPicker"
-                                                                Width="312"
-                                                                IsAlphaEnabled="True"
-                                                                IsAlphaTextInputVisible="False"
-                                                                IsColorChannelTextInputVisible="False"
-                                                                IsColorPreviewVisible="False"
-                                                                IsHexInputVisible="False"
-                                                                IsMoreButtonVisible="False"
-                                                                ColorChanged="StrokeColorPicker_ColorChanged" />
-                                                        </StackPanel>
-                                                    </Flyout>
-                                                </Button.Flyout>
-                                            </Button>
+                                            <controls:ColorSwatchButton
+                                                x:Name="FillColorButton"
+                                                Label="填色"
+                                                ColorChanged="FillColorButton_ColorChanged" />
+                                            <controls:ColorSwatchButton
+                                                x:Name="StrokeColorButton"
+                                                Label="邊框"
+                                                ColorChanged="StrokeColorButton_ColorChanged" />
                                         </StackPanel>
                                         <StackPanel x:Name="ShapeToggleRow" Orientation="Horizontal" Spacing="6">
                                             <ToggleButton
@@ -730,63 +624,10 @@
 
                                     <StackPanel x:Name="PencilSection" Spacing="8" Visibility="Collapsed">
                                         <TextBlock x:Uid="PencilSectionHeader" FontWeight="SemiBold" Text="筆畫" />
-                                        <Button x:Name="PencilColorButton" Style="{StaticResource CommandButtonStyle}">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <Border x:Name="PencilSwatch" Width="18" Height="18" CornerRadius="3" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" />
-                                                <TextBlock x:Uid="PencilColorLabel" Text="線條顏色" />
-                                            </StackPanel>
-                                            <Button.Flyout>
-                                                <Flyout x:Name="PencilColorFlyout">
-                                                    <StackPanel Spacing="6">
-                                                        <Grid ColumnSpacing="8">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="*" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <TextBlock
-                                                                x:Uid="PresetStrokeColorsLabel"
-                                                                VerticalAlignment="Center"
-                                                                FontWeight="SemiBold"
-                                                                Text="預設顏色" />
-                                                            <Button
-                                                                x:Uid="CloseColorFlyout"
-                                                                Grid.Column="1"
-                                                                AutomationProperties.Name="關閉選色視窗"
-                                                                Click="ClosePencilColorFlyout_Click"
-                                                                Style="{StaticResource RowIconButtonStyle}"
-                                                                ToolTipService.ToolTip="關閉">
-                                                                <FontIcon FontSize="12" Glyph="&#xE711;" />
-                                                            </Button>
-                                                        </Grid>
-                                                        <Grid x:Name="PencilPresetGrid" ColumnSpacing="2" RowSpacing="2">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <Grid.RowDefinitions>
-                                                                <RowDefinition Height="Auto" />
-                                                                <RowDefinition Height="Auto" />
-                                                                <RowDefinition Height="Auto" />
-                                                                <RowDefinition Height="Auto" />
-                                                            </Grid.RowDefinitions>
-                                                        </Grid>
-                                                        <ColorPicker
-                                                            x:Name="PencilColorPicker"
-                                                            Width="312"
-                                                            IsAlphaEnabled="True"
-                                                            IsAlphaTextInputVisible="False"
-                                                            IsColorChannelTextInputVisible="False"
-                                                            IsColorPreviewVisible="False"
-                                                            IsHexInputVisible="False"
-                                                            IsMoreButtonVisible="False"
-                                                            ColorChanged="PencilColorPicker_ColorChanged" />
-                                                    </StackPanel>
-                                                </Flyout>
-                                            </Button.Flyout>
-                                        </Button>
+                                        <controls:ColorSwatchButton
+                                            x:Name="PencilColorButton"
+                                            Label="線條顏色"
+                                            ColorChanged="PencilColorButton_ColorChanged" />
                                         <controls:NumericField x:Name="PencilWidthBox" Header="線條粗細" Minimum="1" Maximum="50" ValueChanged="PencilWidthBox_ValueChanged" />
                                         <ComboBox x:Name="PencilDashCombo" Header="線條樣式" SelectedIndex="0" SelectionChanged="PencilDashCombo_SelectionChanged">
                                             <ComboBoxItem Content="實線" Tag="solid" />
@@ -882,66 +723,11 @@
                                                 <ComboBoxItem x:Uid="FontWeightBold" Content="粗" Tag="700" />
                                                 <ComboBoxItem x:Uid="FontWeightBlack" Content="特粗" Tag="900" />
                                             </ComboBox>
-                                            <Button
+                                            <controls:ColorSwatchButton
                                                 x:Name="TextColorButton"
                                                 VerticalAlignment="Bottom"
-                                                Style="{StaticResource CommandButtonStyle}">
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <Border x:Name="TextSwatch" Width="18" Height="18" CornerRadius="3" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" />
-                                                    <TextBlock x:Uid="TextColorLabel" Text="文字顏色" />
-                                                </StackPanel>
-                                                <Button.Flyout>
-                                                    <Flyout x:Name="TextColorFlyout">
-                                                        <StackPanel Spacing="6">
-                                                            <Grid ColumnSpacing="8">
-                                                                <Grid.ColumnDefinitions>
-                                                                    <ColumnDefinition Width="*" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                </Grid.ColumnDefinitions>
-                                                                <TextBlock
-                                                                    x:Uid="PresetStrokeColorsLabel"
-                                                                    VerticalAlignment="Center"
-                                                                    FontWeight="SemiBold"
-                                                                    Text="預設顏色" />
-                                                                <Button
-                                                                    x:Uid="CloseColorFlyout"
-                                                                    Grid.Column="1"
-                                                                    AutomationProperties.Name="關閉選色視窗"
-                                                                    Click="CloseTextColorFlyout_Click"
-                                                                    Style="{StaticResource RowIconButtonStyle}"
-                                                                    ToolTipService.ToolTip="關閉">
-                                                                    <FontIcon FontSize="12" Glyph="&#xE711;" />
-                                                                </Button>
-                                                            </Grid>
-                                                            <Grid x:Name="TextPresetGrid" ColumnSpacing="2" RowSpacing="2">
-                                                                <Grid.ColumnDefinitions>
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                </Grid.ColumnDefinitions>
-                                                                <Grid.RowDefinitions>
-                                                                    <RowDefinition Height="Auto" />
-                                                                    <RowDefinition Height="Auto" />
-                                                                    <RowDefinition Height="Auto" />
-                                                                    <RowDefinition Height="Auto" />
-                                                                </Grid.RowDefinitions>
-                                                            </Grid>
-                                                            <ColorPicker
-                                                                x:Name="TextColorPicker"
-                                                                Width="312"
-                                                                IsAlphaEnabled="True"
-                                                                IsAlphaTextInputVisible="False"
-                                                                IsColorChannelTextInputVisible="False"
-                                                                IsColorPreviewVisible="False"
-                                                                IsHexInputVisible="False"
-                                                                IsMoreButtonVisible="False"
-                                                                ColorChanged="TextColorPicker_ColorChanged" />
-                                                        </StackPanel>
-                                                    </Flyout>
-                                                </Button.Flyout>
-                                            </Button>
+                                                Label="文字顏色"
+                                                ColorChanged="TextColorButton_ColorChanged" />
                                         </StackPanel>
                                         <StackPanel Orientation="Horizontal" Spacing="4">
                                             <ToggleButton x:Name="ItalicToggle" Click="ItalicToggle_Click" Content="斜體" />
