@@ -89,8 +89,8 @@ public sealed partial class ColorSwatchButton : UserControl
             button.Click += PresetButton_Click;
             AutomationProperties.SetName(button, name);
             ToolTipService.SetToolTip(button, name);
-            Grid.SetRow(button, index / 5);
-            Grid.SetColumn(button, index % 5);
+            Grid.SetRow(button, index / 8);
+            Grid.SetColumn(button, index % 8);
             PresetGrid.Children.Add(button);
         }
     }

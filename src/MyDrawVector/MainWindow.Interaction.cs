@@ -598,6 +598,12 @@ public sealed partial class MainWindow
         _moveGestureArmed = false;
         _startRotation = item.Transform.Rotation;
         _startAngle = AngleFromCenter(item.Transform, worldPoint);
+        if (IsLineShape(item))
+        {
+            var startEndpoint = item.Transform.LocalToWorld(new PointD(0, 0));
+            var endEndpoint = item.Transform.LocalToWorld(new PointD(item.Transform.Width, item.Transform.Height));
+            _lineDragFixedEndpoint = handle == 0 ? endEndpoint : startEndpoint;
+        }
     }
 
     private void BeginGroupTransformGesture(int handle, Point screenPoint, PointD worldPoint)
@@ -826,6 +832,12 @@ public sealed partial class MainWindow
             return;
         }
 
+        if (IsLineShape(_dragObject))
+        {
+            ResizeLineEndpoint(worldPoint, lockAspect);
+            return;
+        }
+
         BreakJointsForTransformIfNeeded();
 
         var start = _dragStartStates[0].Transform;
@@ -923,6 +935,11 @@ public sealed partial class MainWindow
         target.CenterX = start.CenterX + centerDelta.X;
         target.CenterY = start.CenterY + centerDelta.Y;
 
+        if (_dragObject is TextObject text)
+        {
+            text.FontSize = ExportTextLayout.FitFontSize(text, newWidth, newHeight);
+        }
+
         if (_visuals.TryGetValue(_dragObject.Id, out var visual))
         {
             UpdateVisual(visual, _dragObject);
@@ -930,6 +947,82 @@ public sealed partial class MainWindow
 
         _gestureChanged = true;
         RenderOverlay();
+    }
+
+    private void ResizeLineEndpoint(PointD worldPoint, bool constrainAngle)
+    {
+        if (_dragObject is null)
+        {
+            return;
+        }
+
+        var fixedPoint = _lineDragFixedEndpoint;
+        var movingPoint = worldPoint;
+        if (constrainAngle)
+        {
+            movingPoint = SnapLineEndpointAngle(fixedPoint, movingPoint);
+        }
+        else if (IsSnappingEnabled)
+        {
+            movingPoint = new PointD(
+                GridSnap.Snap(movingPoint.X, GridSize, SnapThreshold),
+                GridSnap.Snap(movingPoint.Y, GridSize, SnapThreshold));
+        }
+
+        var dx = movingPoint.X - fixedPoint.X;
+        var dy = movingPoint.Y - fixedPoint.Y;
+        var length = double.Hypot(dx, dy);
+        if (length < MinObjectSize)
+        {
+            var ux = length > 1e-6 ? dx / length : 1.0;
+            var uy = length > 1e-6 ? dy / length : 0.0;
+            movingPoint = new PointD(
+                fixedPoint.X + (ux * MinObjectSize),
+                fixedPoint.Y + (uy * MinObjectSize));
+        }
+
+        var (startEndpoint, endEndpoint) = _resizeHandle == 0
+            ? (movingPoint, fixedPoint)
+            : (fixedPoint, movingPoint);
+        ApplyLineEndpoints(_dragObject.Transform, startEndpoint, endEndpoint);
+
+        if (_visuals.TryGetValue(_dragObject.Id, out var visual))
+        {
+            UpdateVisual(visual, _dragObject);
+        }
+
+        _gestureChanged = true;
+        RenderOverlay();
+    }
+
+    private static void ApplyLineEndpoints(ObjectTransform transform, PointD start, PointD end)
+    {
+        var dx = end.X - start.X;
+        var dy = end.Y - start.Y;
+        transform.CenterX = (start.X + end.X) / 2;
+        transform.CenterY = (start.Y + end.Y) / 2;
+        transform.Width = Math.Abs(dx);
+        transform.Height = Math.Abs(dy);
+        transform.Rotation = 0;
+        transform.FlipH = dx < 0;
+        transform.FlipV = dy < 0;
+    }
+
+    private static PointD SnapLineEndpointAngle(PointD anchor, PointD target)
+    {
+        var dx = target.X - anchor.X;
+        var dy = target.Y - anchor.Y;
+        var length = double.Hypot(dx, dy);
+        if (length < 1e-3)
+        {
+            return target;
+        }
+
+        var angle = Math.Atan2(dy, dx);
+        var snapped = Math.Round(angle / (Math.PI / 12.0)) * (Math.PI / 12.0);
+        return new PointD(
+            anchor.X + (Math.Cos(snapped) * length),
+            anchor.Y + (Math.Sin(snapped) * length));
     }
 
     private void ResizeGroup(PointD worldPoint, bool lockAspect)
@@ -1256,6 +1349,15 @@ public sealed partial class MainWindow
 
         if (_tool is EditorTool.Line or EditorTool.Arrow)
         {
+            var endPoint = screenPoint;
+            if (IsKeyDown(VirtualKey.Shift))
+            {
+                var snapped = SnapLineEndpointAngle(
+                    new PointD(_dragStartScreen.X, _dragStartScreen.Y),
+                    new PointD(screenPoint.X, screenPoint.Y));
+                endPoint = new Point(snapped.X, snapped.Y);
+            }
+
             var geometry = new PathGeometry();
             var figure = new PathFigure
             {
@@ -1263,7 +1365,7 @@ public sealed partial class MainWindow
                 IsClosed = false,
                 IsFilled = false,
             };
-            figure.Segments.Add(new LineSegment { Point = new Point(screenPoint.X, screenPoint.Y) });
+            figure.Segments.Add(new LineSegment { Point = endPoint });
             geometry.Figures.Add(figure);
             _previewShape.Data = geometry;
             Canvas.SetLeft(_previewShape, 0);
@@ -1324,28 +1426,6 @@ public sealed partial class MainWindow
     {
         PreviewCanvas.Children.Clear();
         _previewShape = null;
-        var start = _dragStartWorld;
-        var width = Math.Abs(worldPoint.X - start.X);
-        var height = Math.Abs(worldPoint.Y - start.Y);
-        var centerX = (start.X + worldPoint.X) / 2;
-        var centerY = (start.Y + worldPoint.Y) / 2;
-
-        if (width < 8 || height < 8)
-        {
-            width = 160;
-            height = 110;
-            centerX = start.X;
-            centerY = start.Y;
-        }
-
-        if (IsSnappingEnabled)
-        {
-            width = Math.Max(MinObjectSize, GridSnap.Snap(width, GridSize, SnapThreshold));
-            height = Math.Max(MinObjectSize, GridSnap.Snap(height, GridSize, SnapThreshold));
-            centerX = GridSnap.Snap(centerX, GridSize, SnapThreshold);
-            centerY = GridSnap.Snap(centerY, GridSize, SnapThreshold);
-        }
-
         var kind = _tool switch
         {
             EditorTool.Rectangle => ShapeKind.Rectangle,
@@ -1362,14 +1442,75 @@ public sealed partial class MainWindow
             _ => ShapeKind.Rectangle,
         };
 
-        if (IsKeyDown(VirtualKey.Shift) && kind is not (ShapeKind.Line or ShapeKind.Arrow))
-        {
-            width = Math.Max(width, height);
-            height = width;
-        }
-
         var isLine = kind is ShapeKind.Line or ShapeKind.Arrow;
         var style = GetShapeStyle(kind);
+        ObjectTransform transform;
+
+        if (isLine)
+        {
+            var lineStart = _dragStartWorld;
+            var lineEnd = worldPoint;
+            if (IsKeyDown(VirtualKey.Shift))
+            {
+                lineEnd = SnapLineEndpointAngle(lineStart, lineEnd);
+            }
+            else if (IsSnappingEnabled)
+            {
+                lineStart = new PointD(
+                    GridSnap.Snap(lineStart.X, GridSize, SnapThreshold),
+                    GridSnap.Snap(lineStart.Y, GridSize, SnapThreshold));
+                lineEnd = new PointD(
+                    GridSnap.Snap(lineEnd.X, GridSize, SnapThreshold),
+                    GridSnap.Snap(lineEnd.Y, GridSize, SnapThreshold));
+            }
+
+            if (double.Hypot(lineEnd.X - lineStart.X, lineEnd.Y - lineStart.Y) < MinObjectSize)
+            {
+                lineEnd = new PointD(lineStart.X + 160, lineStart.Y);
+            }
+
+            transform = new ObjectTransform();
+            ApplyLineEndpoints(transform, lineStart, lineEnd);
+        }
+        else
+        {
+            var start = _dragStartWorld;
+            var width = Math.Abs(worldPoint.X - start.X);
+            var height = Math.Abs(worldPoint.Y - start.Y);
+            var centerX = (start.X + worldPoint.X) / 2;
+            var centerY = (start.Y + worldPoint.Y) / 2;
+
+            if (width < 8 || height < 8)
+            {
+                width = 160;
+                height = 110;
+                centerX = start.X;
+                centerY = start.Y;
+            }
+
+            if (IsSnappingEnabled)
+            {
+                width = Math.Max(MinObjectSize, GridSnap.Snap(width, GridSize, SnapThreshold));
+                height = Math.Max(MinObjectSize, GridSnap.Snap(height, GridSize, SnapThreshold));
+                centerX = GridSnap.Snap(centerX, GridSize, SnapThreshold);
+                centerY = GridSnap.Snap(centerY, GridSize, SnapThreshold);
+            }
+
+            if (IsKeyDown(VirtualKey.Shift))
+            {
+                width = Math.Max(width, height);
+                height = width;
+            }
+
+            transform = new ObjectTransform
+            {
+                CenterX = centerX,
+                CenterY = centerY,
+                Width = Math.Max(MinObjectSize, width),
+                Height = Math.Max(MinObjectSize, height),
+            };
+        }
+
         var shape = new ShapeObject
         {
             Kind = kind,
@@ -1380,20 +1521,21 @@ public sealed partial class MainWindow
             StrokeWidth = isLine ? Math.Max(1, style.StrokeWidth) : style.StrokeWidth,
             IsFilled = !isLine && style.IsFilled,
             IsStroked = isLine || (style.IsStroked && style.StrokeWidth > 0),
-            Transform = new ObjectTransform
-            {
-                CenterX = centerX,
-                CenterY = centerY,
-                Width = Math.Max(MinObjectSize, width),
-                Height = Math.Max(MinObjectSize, height),
-                FlipH = isLine && worldPoint.X < start.X,
-                FlipV = isLine && worldPoint.Y < start.Y,
-            },
+            Transform = transform,
         };
 
         _viewModel.PushUndo();
         _viewModel.AddObject(shape);
         _dragMode = DragMode.None;
+        SwitchToSelectAfterDrawIfEnabled();
+    }
+
+    private void SwitchToSelectAfterDrawIfEnabled()
+    {
+        if (_settings.Current.AutoSwitchToSelectAfterDraw && _tool != EditorTool.Select)
+        {
+            SetTool(EditorTool.Select);
+        }
     }
 
     private void BeginPencil(Point screenPoint, PointD worldPoint)
@@ -1468,6 +1610,7 @@ public sealed partial class MainWindow
             _viewModel.AddObject(dot);
             _pencilWorldPoints.Clear();
             _dragMode = DragMode.None;
+            SwitchToSelectAfterDrawIfEnabled();
             return;
         }
 
@@ -1500,6 +1643,7 @@ public sealed partial class MainWindow
         _viewModel.AddObject(path);
         _pencilWorldPoints.Clear();
         _dragMode = DragMode.None;
+        SwitchToSelectAfterDrawIfEnabled();
     }
 
     private async Task AddTextAtAsync(PointD world)
@@ -1512,7 +1656,7 @@ public sealed partial class MainWindow
                 CenterX = world.X,
                 CenterY = world.Y,
                 Width = 320,
-                Height = 90,
+                Height = 60,
             },
         };
         ApplyTextStyle(text);
@@ -1522,8 +1666,10 @@ public sealed partial class MainWindow
             return;
         }
 
+        text.Transform.Height = ExportTextLayout.MeasureContentHeight(text);
         _viewModel.PushUndo();
         _viewModel.AddObject(text);
+        SwitchToSelectAfterDrawIfEnabled();
     }
 
     private async Task<bool> EditTextAsync(TextObject text, bool commitUndo = true)

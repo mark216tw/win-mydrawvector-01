@@ -134,6 +134,8 @@ public sealed partial class MainWindow
             var showShapeSection = summary.HasCommonStroke && !summary.HasCommonPathOnly;
 
             ObjectSection.Visibility = hasSelection ? Visibility.Visible : Visibility.Collapsed;
+            var showGroupSection = selection.Count >= 2 || _viewModel.CanUngroupSelection;
+            GroupSection.Visibility = showGroupSection ? Visibility.Visible : Visibility.Collapsed;
             GroupButton.IsEnabled = _viewModel.CanGroupSelection;
             UngroupButton.IsEnabled = _viewModel.CanUngroupSelection;
             OpacitySection.Visibility = hasSelection ? Visibility.Visible : Visibility.Collapsed;
@@ -155,8 +157,8 @@ public sealed partial class MainWindow
                 {
                     var singleGroupId = GroupService.GetSingleGroupId(selection);
                     NoSelectionText.Text = singleGroupId is not null
-                        ? $"已選取「{GroupService.GetGroupDisplayName(_viewModel.Document, singleGroupId)}」（含 {summary.Count} 個物件），修改樣式將套用至群組內相容物件。"
-                        : $"已選取 {summary.Count} 個物件，以下顯示共用屬性，修改會同時套用至全部選取物件。";
+                        ? $"已選取「{GroupService.GetGroupDisplayName(_viewModel.Document, singleGroupId)}」（{summary.Count} 個物件）"
+                        : $"已選取 {summary.Count} 個物件（顯示共用屬性）";
                     NoSelectionText.Visibility = Visibility.Visible;
                 }
                 else
@@ -174,9 +176,13 @@ public sealed partial class MainWindow
                 {
                     ShapeSectionHeader.Text = summary.HasCommonFill ? "圖形樣式" : "線條樣式";
                     FillColorButton.Visibility = summary.HasCommonFill ? Visibility.Visible : Visibility.Collapsed;
+                    Grid.SetColumn(StrokeColorButton, summary.HasCommonFill ? 1 : 0);
+                    Grid.SetColumnSpan(StrokeColorButton, summary.HasCommonFill ? 1 : 2);
                     ShapeToggleRow.Visibility = summary.HasCommonStrokeToggle ? Visibility.Visible : Visibility.Collapsed;
                     FillEnabledToggle.Visibility = summary.HasCommonFill ? Visibility.Visible : Visibility.Collapsed;
                     StrokeEnabledToggle.Visibility = summary.HasCommonStrokeToggle ? Visibility.Visible : Visibility.Collapsed;
+                    Grid.SetColumn(StrokeEnabledToggle, summary.HasCommonFill ? 1 : 0);
+                    Grid.SetColumnSpan(StrokeEnabledToggle, summary.HasCommonFill ? 1 : 2);
                     StrokeWidthBox.Minimum = summary.HasCommonStrokeToggle ? 0 : 1;
 
                     if (summary.HasCommonFill)
@@ -207,6 +213,7 @@ public sealed partial class MainWindow
                     if (summary.HasCommonPolygon)
                     {
                         var isSinglePolygon = !summary.IsMultiSelection;
+                        PolygonSingleActionsRow.Visibility = isSinglePolygon ? Visibility.Visible : Visibility.Collapsed;
                         EditVerticesToggle.Visibility = isSinglePolygon ? Visibility.Visible : Visibility.Collapsed;
                         UnweldVertexButton.Visibility = isSinglePolygon ? Visibility.Visible : Visibility.Collapsed;
                         PolygonEditHint.Visibility = isSinglePolygon ? Visibility.Visible : Visibility.Collapsed;
@@ -242,9 +249,9 @@ public sealed partial class MainWindow
                     var addedFont = false;
                     foreach (var textItem in selection.OfType<TextObject>())
                     {
-                        if (!_fonts.Contains(textItem.FontFamily, StringComparer.OrdinalIgnoreCase))
+                        if (!_fonts.Any(f => string.Equals(f.FamilyName, textItem.FontFamily, StringComparison.OrdinalIgnoreCase)))
                         {
-                            _fonts.Add(textItem.FontFamily);
+                            _fonts.Add(new FontOption(textItem.FontFamily, FontOption.GetDisplayName(textItem.FontFamily)));
                             addedFont = true;
                         }
                     }
@@ -264,7 +271,7 @@ public sealed partial class MainWindow
                     {
                         FontFamilyCombo.PlaceholderText = string.Empty;
                         FontFamilyCombo.SelectedItem = _fonts.FirstOrDefault(
-                            font => string.Equals(font, summary.FontFamily.Value, StringComparison.OrdinalIgnoreCase));
+                            font => string.Equals(font.FamilyName, summary.FontFamily.Value, StringComparison.OrdinalIgnoreCase));
                     }
 
                     SetNumericField(FontSizeBox, summary.FontSize);
@@ -281,6 +288,7 @@ public sealed partial class MainWindow
 
                     TextColorButton.SelectedColor = ColorHelper.FromHex(summary.TextColor.Value);
                     TextColorButton.SwatchBrush = CreateColorSwatchBrush(summary.TextColor);
+                    BoldToggle.IsChecked = ToToggleState(summary.Bold);
                     ItalicToggle.IsChecked = ToToggleState(summary.Italic);
                     UnderlineToggle.IsChecked = ToToggleState(summary.Underline);
                     if (summary.TextAlign.IsMixed)
@@ -717,16 +725,21 @@ public sealed partial class MainWindow
         DeleteSelection();
     }
 
-    private void InspectorToggle_Click(object sender, RoutedEventArgs e)
+    private void InspectorCollapseButton_Click(object sender, RoutedEventArgs e)
     {
-        SetInspectorVisible(InspectorToggle.IsChecked == true);
+        SetInspectorVisible(false);
+    }
+
+    private void InspectorExpandButton_Click(object sender, RoutedEventArgs e)
+    {
+        SetInspectorVisible(true);
     }
 
     private void SetInspectorVisible(bool visible)
     {
-        InspectorToggle.IsChecked = visible;
         InspectorColumn.Width = new GridLength(visible ? 320 : 0);
         InspectorPanelHost.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        InspectorExpandButton.Visibility = visible ? Visibility.Collapsed : Visibility.Visible;
         PositionSelectionActions();
         if (!visible)
         {
@@ -826,7 +839,7 @@ public sealed partial class MainWindow
     {
         var style = _settings.Current.TextStyle;
         text.FontFamily = style.FontFamily;
-        text.FontSize = Math.Clamp(style.FontSize, 8, 200);
+        text.FontSize = Math.Clamp(style.FontSize, TextObject.MinFontSize, TextObject.MaxFontSize);
         text.FontWeight = style.FontWeight;
         text.Bold = style.Bold;
         text.Italic = style.Italic;
@@ -1078,12 +1091,12 @@ public sealed partial class MainWindow
 
     private void FontFamilyCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isApplyingInspector || !_viewModel.HasSelection || FontFamilyCombo.SelectedItem is not string font)
+        if (_isApplyingInspector || !_viewModel.HasSelection || FontFamilyCombo.SelectedItem is not FontOption font)
         {
             return;
         }
 
-        if (!SelectionPropertyService.ApplyFontFamily(_viewModel.Selection, font, () => _viewModel.PushUndo()))
+        if (!SelectionPropertyService.ApplyFontFamily(_viewModel.Selection, font.FamilyName, () => _viewModel.PushUndo()))
         {
             return;
         }
@@ -1139,6 +1152,24 @@ public sealed partial class MainWindow
             return;
         }
 
+        if (!SelectionPropertyService.ApplyFontWeight(_viewModel.Selection, weight, () => _viewModel.PushUndo("fontWeight")))
+        {
+            return;
+        }
+
+        SaveSelectionTextStyles();
+        _viewModel.MarkDirty();
+    }
+
+    private void BoldToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isApplyingInspector || !_viewModel.HasSelection)
+        {
+            return;
+        }
+
+        var bold = BoldToggle.IsChecked == true;
+        var weight = bold ? 700 : 400;
         if (!SelectionPropertyService.ApplyFontWeight(_viewModel.Selection, weight, () => _viewModel.PushUndo("fontWeight")))
         {
             return;

@@ -72,20 +72,19 @@ public sealed partial class MainWindow : Window
         [EditorTool.CurvedPolygon] = "CurvedPolygonToolIconTemplate",
     };
 
-    private static readonly string[] CuratedFonts =
+    private static readonly FontOption[] CuratedFonts =
     [
-        "Microsoft JhengHei",
-        "Microsoft JhengHei UI",
-        "標楷體",
-        "新細明體",
-        "微軟雅黑",
-        "Segoe UI",
-        "Arial",
-        "Times New Roman",
-        "Calibri",
-        "Verdana",
-        "Comic Sans MS",
-        "Consolas",
+        new("細明體", "細明體"),
+        new("新細明體", "新細明體"),
+        new("標楷體", "標楷體"),
+        new("Microsoft JhengHei", "微軟正黑"),
+        new("Segoe UI", "Segoe UI"),
+        new("Arial", "Arial"),
+        new("Times New Roman", "Times New Roman"),
+        new("Calibri", "Calibri"),
+        new("Verdana", "Verdana"),
+        new("Comic Sans MS", "Comic Sans MS"),
+        new("Consolas", "Consolas"),
     ];
 
     private static readonly string[] AccentResourceKeys =
@@ -134,7 +133,7 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string, FrameworkElement> _visuals = new(StringComparer.Ordinal);
     private readonly Dictionary<EditorTool, ToggleButton> _toolButtons = new();
     private readonly Dictionary<string, Button> _canvasBackgroundButtons = new(StringComparer.Ordinal);
-    private readonly List<string> _fonts = [.. CuratedFonts];
+    private readonly List<FontOption> _fonts = [.. CuratedFonts];
 
     private EditorTool _tool = EditorTool.Select;
     private DragMode _dragMode;
@@ -180,6 +179,7 @@ public sealed partial class MainWindow : Window
     private int _resizeHandle = -1;
     private double _startAngle;
     private double _startRotation;
+    private PointD _lineDragFixedEndpoint;
     private List<(SceneObject Object, ObjectTransform Transform)> _dragStartStates = [];
     private SceneObject? _dragObject;
     private bool _isGroupTransform;
@@ -254,14 +254,22 @@ public sealed partial class MainWindow : Window
         {
             RenderOverlay();
             UpdateInspector();
-            if (!_suppressInspectorAutoSwitch && _viewModel.Selection.Count > 0)
+            if (!_suppressInspectorAutoSwitch)
             {
-                InspectorTabs.SelectedItem = InspectorObjectTab;
+                if (_viewModel.Selection.Count > 0)
+                {
+                    InspectorTabs.SelectedItem = InspectorObjectTab;
+                }
+                else if (ReferenceEquals(InspectorTabs.SelectedItem, InspectorObjectTab))
+                {
+                    InspectorTabs.SelectedItem = InspectorCanvasTab;
+                }
             }
 
             UpdateChrome();
         };
 
+        InspectorTabs.SelectedItem = InspectorCanvasTab;
         RenderAll();
     }
 
@@ -382,9 +390,9 @@ public sealed partial class MainWindow : Window
             var name = _resourceLoader.GetString(option.NameResourceKey);
             var button = new Button
             {
-                Width = 38,
-                Height = 38,
-                Padding = new Thickness(6),
+                Width = 36,
+                Height = 36,
+                Padding = new Thickness(4),
                 Background = new SolidColorBrush(Colors.Transparent),
                 BorderBrush = new SolidColorBrush(Colors.Transparent),
                 BorderThickness = new Thickness(2),
@@ -395,8 +403,8 @@ public sealed partial class MainWindow : Window
             button.Click += CanvasBackground_Click;
             AutomationProperties.SetName(button, name);
             ToolTipService.SetToolTip(button, name);
-            Grid.SetRow(button, index / 5);
-            Grid.SetColumn(button, index % 5);
+            Grid.SetRow(button, index / 7);
+            Grid.SetColumn(button, index % 7);
             _canvasBackgroundButtons[option.Id] = button;
             CanvasBackgroundGrid.Children.Add(button);
         }

@@ -39,6 +39,24 @@
                     <Setter Property="CornerRadius" Value="6" />
                     <Setter Property="VerticalAlignment" Value="Center" />
                 </Style>
+                <Style x:Key="InspectorButtonStyle" TargetType="Button">
+                    <Setter Property="MinHeight" Value="28" />
+                    <Setter Property="MinWidth" Value="0" />
+                    <Setter Property="Padding" Value="6,4" />
+                    <Setter Property="FontSize" Value="12" />
+                    <Setter Property="CornerRadius" Value="6" />
+                    <Setter Property="HorizontalAlignment" Value="Stretch" />
+                    <Setter Property="VerticalAlignment" Value="Center" />
+                </Style>
+                <Style x:Key="InspectorToggleButtonStyle" TargetType="ToggleButton">
+                    <Setter Property="MinHeight" Value="28" />
+                    <Setter Property="MinWidth" Value="0" />
+                    <Setter Property="Padding" Value="6,4" />
+                    <Setter Property="FontSize" Value="12" />
+                    <Setter Property="CornerRadius" Value="6" />
+                    <Setter Property="HorizontalAlignment" Value="Stretch" />
+                    <Setter Property="VerticalAlignment" Value="Center" />
+                </Style>
                 <Style x:Key="ToolButtonStyle" TargetType="ToggleButton">
                     <Setter Property="Width" Value="44" />
                     <Setter Property="Height" Value="44" />
@@ -291,10 +309,8 @@
                 <MenuBarItem x:Uid="SettingsMenu" Title="設定">
                     <MenuFlyoutItem x:Uid="PreferencesMenuItem" Text="偏好設定" Click="Preferences_Click" />
                     <MenuFlyoutSeparator />
-                    <MenuFlyoutItem x:Uid="AboutMenuItem" Text="關於 MyDrawVector" Click="About_Click" />
-                </MenuBarItem>
-                <MenuBarItem x:Uid="HelpMenu" Title="說明">
                     <MenuFlyoutItem x:Uid="ShortcutsMenuItem" Text="快捷鍵一覽" Click="Shortcuts_Click" />
+                    <MenuFlyoutItem x:Uid="AboutMenuItem" Text="關於 MyDrawVector" Click="About_Click" />
                 </MenuBarItem>
             </MenuBar>
         </Border>
@@ -494,11 +510,30 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <TextBlock
-                        Padding="12,12,12,0"
-                        FontSize="18"
-                        FontWeight="SemiBold"
-                        Text="屬性" />
+                    <Grid Padding="12,8,8,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            x:Uid="InspectorTitle"
+                            VerticalAlignment="Center"
+                            FontSize="16"
+                            FontWeight="SemiBold"
+                            Text="屬性" />
+                        <Button
+                            x:Uid="InspectorCollapseButton"
+                            x:Name="InspectorCollapseButton"
+                            Grid.Column="1"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Click="InspectorCollapseButton_Click"
+                            Style="{StaticResource ActionButtonStyle}"
+                            ToolTipService.ToolTip="收合屬性面板"
+                            AutomationProperties.Name="收合屬性面板">
+                            <FontIcon FontSize="14" Glyph="&#xE76C;" />
+                        </Button>
+                    </Grid>
                     <TabView
                         x:Name="InspectorTabs"
                         Grid.Row="1"
@@ -512,98 +547,139 @@
                             Header="物件"
                             IsClosable="False">
                             <ScrollViewer x:Name="InspectorScroll" VerticalScrollBarVisibility="Auto">
-                                <StackPanel x:Name="InspectorObjectPanel" Padding="12" Spacing="12">
+                                <StackPanel x:Name="InspectorObjectPanel" Padding="12,8" Spacing="8">
                                     <TextBlock
                                         x:Name="NoSelectionText"
+                                        FontSize="12"
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                         Text="選取物件後可調整位置、大小、旋轉與樣式。"
                                         TextWrapping="Wrap" />
 
-                                    <StackPanel x:Name="ShapeSection" Spacing="8" Visibility="Collapsed">
-                                        <TextBlock x:Name="ShapeSectionHeader" FontWeight="SemiBold" Text="圖形樣式" />
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <StackPanel x:Name="ShapeSection" Spacing="6" Visibility="Collapsed">
+                                        <TextBlock x:Name="ShapeSectionHeader" FontSize="13" FontWeight="SemiBold" Text="圖形樣式" />
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
                                             <controls:ColorSwatchButton
                                                 x:Name="FillColorButton"
+                                                Grid.Column="0"
                                                 Label="填色"
                                                 ColorChanged="FillColorButton_ColorChanged" />
                                             <controls:ColorSwatchButton
                                                 x:Name="StrokeColorButton"
+                                                Grid.Column="1"
                                                 Label="邊框"
                                                 ColorChanged="StrokeColorButton_ColorChanged" />
-                                        </StackPanel>
-                                        <StackPanel x:Name="ShapeToggleRow" Orientation="Horizontal" Spacing="6">
+                                        </Grid>
+                                        <Grid x:Name="ShapeToggleRow" ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
                                             <ToggleButton
                                                 x:Uid="ShapeFillToggle"
                                                 x:Name="FillEnabledToggle"
+                                                Grid.Column="0"
                                                 Click="FillEnabledToggle_Click"
                                                 Content="啟用填色"
                                                 IsChecked="True"
-                                                Style="{StaticResource CommandToggleButtonStyle}" />
+                                                Style="{StaticResource InspectorToggleButtonStyle}" />
                                             <ToggleButton
                                                 x:Uid="ShapeStrokeToggle"
                                                 x:Name="StrokeEnabledToggle"
+                                                Grid.Column="1"
                                                 Click="StrokeEnabledToggle_Click"
                                                 Content="啟用邊框"
                                                 IsChecked="True"
-                                                Style="{StaticResource CommandToggleButtonStyle}" />
-                                        </StackPanel>
-                                        <ComboBox x:Name="DashCombo" Header="線條樣式" SelectedIndex="0" SelectionChanged="DashCombo_SelectionChanged">
-                                            <ComboBoxItem Content="實線" Tag="solid" />
-                                            <ComboBoxItem Content="虛線" Tag="dash" />
-                                            <ComboBoxItem Content="點線" Tag="dot" />
-                                        </ComboBox>
-                                        <controls:NumericField x:Name="StrokeWidthBox" Header="邊框粗細" Minimum="0" Maximum="50" ValueChanged="StrokeWidthBox_ValueChanged" />
-                                        <controls:NumericField x:Name="CornerRadiusBox" Header="圓角" Minimum="0" Maximum="500" ValueChanged="CornerRadiusBox_ValueChanged" />
-                                        <StackPanel x:Name="PolygonEditPanel" Spacing="8" Visibility="Collapsed">
-                                            <Border Height="1" Margin="0,4" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-                                            <TextBlock x:Uid="PolygonSectionHeader" FontWeight="SemiBold" Text="多邊形塑形" />
-                                            <ToggleButton
-                                                x:Uid="EditVerticesToggle"
-                                                x:Name="EditVerticesToggle"
-                                                Click="EditVerticesToggle_Click"
-                                                Content="編輯頂點"
+                                                Style="{StaticResource InspectorToggleButtonStyle}" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <ComboBox
+                                                x:Name="DashCombo"
+                                                Grid.Column="0"
                                                 HorizontalAlignment="Stretch"
-                                                Style="{StaticResource CommandToggleButtonStyle}" />
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                Header="線條樣式"
+                                                SelectedIndex="0"
+                                                SelectionChanged="DashCombo_SelectionChanged">
+                                                <ComboBoxItem Content="實線" Tag="solid" />
+                                                <ComboBoxItem Content="虛線" Tag="dash" />
+                                                <ComboBoxItem Content="點線" Tag="dot" />
+                                            </ComboBox>
+                                            <controls:NumericField
+                                                x:Name="StrokeWidthBox"
+                                                Grid.Column="1"
+                                                Header="邊框粗細"
+                                                Minimum="0"
+                                                Maximum="50"
+                                                ValueChanged="StrokeWidthBox_ValueChanged" />
+                                        </Grid>
+                                        <controls:NumericField x:Name="CornerRadiusBox" Header="圓角" Minimum="0" Maximum="500" ValueChanged="CornerRadiusBox_ValueChanged" />
+                                        <StackPanel x:Name="PolygonEditPanel" Spacing="6" Visibility="Collapsed">
+                                            <Border Height="1" Margin="0,2" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                            <TextBlock x:Uid="PolygonSectionHeader" FontSize="13" FontWeight="SemiBold" Text="多邊形塑形" />
+                                            <Grid x:Name="PolygonSingleActionsRow" ColumnSpacing="6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <ToggleButton
+                                                    x:Uid="EditVerticesToggle"
+                                                    x:Name="EditVerticesToggle"
+                                                    Grid.Column="0"
+                                                    Click="EditVerticesToggle_Click"
+                                                    Content="編輯頂點"
+                                                    Style="{StaticResource InspectorToggleButtonStyle}" />
+                                                <Button
+                                                    x:Uid="UnweldVertexButton"
+                                                    x:Name="UnweldVertexButton"
+                                                    Grid.Column="1"
+                                                    Click="UnweldVertex_Click"
+                                                    Content="解除共用點"
+                                                    Style="{StaticResource InspectorButtonStyle}" />
+                                            </Grid>
+                                            <Grid ColumnSpacing="6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
                                                 <Button
                                                     x:Uid="ConvertAllStraightButton"
                                                     x:Name="ConvertAllStraightButton"
+                                                    Grid.Column="0"
                                                     Click="ConvertAllStraight_Click"
                                                     Content="全部轉直線"
-                                                    Style="{StaticResource CommandButtonStyle}" />
+                                                    Style="{StaticResource InspectorButtonStyle}" />
                                                 <Button
                                                     x:Uid="ConvertAllCurvedButton"
                                                     x:Name="ConvertAllCurvedButton"
+                                                    Grid.Column="1"
                                                     Click="ConvertAllCurved_Click"
                                                     Content="全部轉曲線"
-                                                    Style="{StaticResource CommandButtonStyle}" />
-                                            </StackPanel>
-                                            <Button
-                                                x:Uid="UnweldVertexButton"
-                                                x:Name="UnweldVertexButton"
-                                                Click="UnweldVertex_Click"
-                                                Content="解除共用點"
-                                                HorizontalAlignment="Stretch"
-                                                Style="{StaticResource CommandButtonStyle}" />
-                                            <StackPanel x:Name="PolygonSmoothnessPanel" Spacing="4" Visibility="Collapsed">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock
-                                                        x:Uid="PolygonSmoothnessLabel"
-                                                        VerticalAlignment="Center"
-                                                        Text="曲線平滑度" />
-                                                    <TextBlock
-                                                        x:Name="PolygonSmoothnessValueText"
-                                                        Grid.Column="1"
-                                                        VerticalAlignment="Center"
-                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                        Text="50%" />
-                                                </Grid>
+                                                    Style="{StaticResource InspectorButtonStyle}" />
+                                            </Grid>
+                                            <Grid x:Name="PolygonSmoothnessPanel" ColumnSpacing="8" Visibility="Collapsed">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock
+                                                    x:Uid="PolygonSmoothnessLabel"
+                                                    Grid.Column="0"
+                                                    FontSize="12"
+                                                    VerticalAlignment="Center"
+                                                    Text="曲線平滑度" />
                                                 <Slider
                                                     x:Name="PolygonSmoothnessSlider"
+                                                    Grid.Column="1"
+                                                    Margin="0,-4"
+                                                    VerticalAlignment="Center"
                                                     AutomationProperties.Name="曲線平滑度"
                                                     Minimum="0"
                                                     Maximum="100"
@@ -611,109 +687,79 @@
                                                     Value="50"
                                                     ValueChanged="PolygonSmoothnessSlider_ValueChanged"
                                                     PointerCaptureLost="PolygonSmoothnessSlider_PointerCaptureLost" />
-                                            </StackPanel>
+                                                <TextBlock
+                                                    x:Name="PolygonSmoothnessValueText"
+                                                    Grid.Column="2"
+                                                    MinWidth="36"
+                                                    FontSize="12"
+                                                    TextAlignment="Right"
+                                                    VerticalAlignment="Center"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="50%" />
+                                            </Grid>
                                             <TextBlock
                                                 x:Uid="PolygonEditHint"
                                                 x:Name="PolygonEditHint"
-                                                FontSize="12"
+                                                FontSize="11"
                                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                 Text="點擊多邊形即進入編輯：拖曳頂點塑形、拖曳外框控制點縮放／旋轉、圖形內部拖曳移動、點擊邊線加點、雙擊頂點切換尖角／平滑、右鍵或 Delete 刪點。拖曳與縮放維持吸附，頂點與邊線會自動吸附其他多邊形並建立共用點；按住 Alt 可暫時忽略吸附。"
                                                 TextWrapping="Wrap" />
                                         </StackPanel>
                                     </StackPanel>
 
-                                    <StackPanel x:Name="PencilSection" Spacing="8" Visibility="Collapsed">
-                                        <TextBlock x:Uid="PencilSectionHeader" FontWeight="SemiBold" Text="筆畫" />
+                                    <StackPanel x:Name="PencilSection" Spacing="6" Visibility="Collapsed">
+                                        <TextBlock x:Uid="PencilSectionHeader" FontSize="13" FontWeight="SemiBold" Text="筆畫" />
                                         <controls:ColorSwatchButton
                                             x:Name="PencilColorButton"
                                             Label="線條顏色"
                                             ColorChanged="PencilColorButton_ColorChanged" />
-                                        <controls:NumericField x:Name="PencilWidthBox" Header="線條粗細" Minimum="1" Maximum="50" ValueChanged="PencilWidthBox_ValueChanged" />
-                                        <ComboBox x:Name="PencilDashCombo" Header="線條樣式" SelectedIndex="0" SelectionChanged="PencilDashCombo_SelectionChanged">
-                                            <ComboBoxItem Content="實線" Tag="solid" />
-                                            <ComboBoxItem Content="虛線" Tag="dash" />
-                                            <ComboBoxItem Content="點線" Tag="dot" />
-                                        </ComboBox>
-                                    </StackPanel>
-
-                                    <StackPanel x:Name="OpacitySection" Spacing="8">
-                                        <Grid>
+                                        <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock FontWeight="SemiBold" Text="透明度" />
-                                            <TextBlock
-                                                x:Name="OpacityValueText"
+                                            <ComboBox
+                                                x:Name="PencilDashCombo"
+                                                Grid.Column="0"
+                                                HorizontalAlignment="Stretch"
+                                                Header="線條樣式"
+                                                SelectedIndex="0"
+                                                SelectionChanged="PencilDashCombo_SelectionChanged">
+                                                <ComboBoxItem Content="實線" Tag="solid" />
+                                                <ComboBoxItem Content="虛線" Tag="dash" />
+                                                <ComboBoxItem Content="點線" Tag="dot" />
+                                            </ComboBox>
+                                            <controls:NumericField
+                                                x:Name="PencilWidthBox"
                                                 Grid.Column="1"
-                                                VerticalAlignment="Center"
-                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                Text="100%" />
+                                                Header="線條粗細"
+                                                Minimum="1"
+                                                Maximum="50"
+                                                ValueChanged="PencilWidthBox_ValueChanged" />
                                         </Grid>
-                                        <Slider x:Name="OpacitySlider" Maximum="1" Minimum="0" StepFrequency="0.05" ValueChanged="OpacitySlider_ValueChanged" />
                                     </StackPanel>
 
-                                    <StackPanel x:Name="ObjectSection" Spacing="8" Visibility="Collapsed">
-                                        <TextBlock FontWeight="SemiBold" Text="旋轉與翻轉" />
-                                        <StackPanel Orientation="Horizontal" Spacing="2">
-                                            <Button Click="Rotate0_Click" Content="0" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="旋轉 0 度" ToolTipService.ToolTip="旋轉 0 度" />
-                                            <Button Click="Rotate90_Click" Content="90" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="旋轉 90 度" ToolTipService.ToolTip="旋轉 90 度" />
-                                            <Button Click="Rotate180_Click" Content="180" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="旋轉 180 度" ToolTipService.ToolTip="旋轉 180 度" />
-                                            <Button Click="Rotate270_Click" Content="270" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="旋轉 270 度" ToolTipService.ToolTip="旋轉 270 度" />
-                                        </StackPanel>
-
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <Button Click="FlipHorizontal_Click" Content="水平翻轉" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="水平翻轉" ToolTipService.ToolTip="水平翻轉" />
-                                            <Button Click="FlipVertical_Click" Content="垂直翻轉" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="垂直翻轉" ToolTipService.ToolTip="垂直翻轉" />
-                                        </StackPanel>
-
-                                        <TextBlock x:Uid="GroupSectionHeader" FontWeight="SemiBold" Text="群組" />
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <Button
-                                                x:Uid="GroupButton"
-                                                x:Name="GroupButton"
-                                                Click="GroupMenuItem_Click"
-                                                Content="群組"
-                                                Style="{StaticResource CommandButtonStyle}"
-                                                AutomationProperties.Name="將選取物件設為群組"
-                                                ToolTipService.ToolTip="群組 (Ctrl+G)" />
-                                            <Button
-                                                x:Uid="UngroupButton"
-                                                x:Name="UngroupButton"
-                                                Click="UngroupMenuItem_Click"
-                                                Content="取消群組"
-                                                Style="{StaticResource CommandButtonStyle}"
-                                                AutomationProperties.Name="取消選取物件的群組"
-                                                ToolTipService.ToolTip="取消群組 (Ctrl+Shift+G)" />
-                                        </StackPanel>
-
-                                        <TextBlock FontWeight="SemiBold" Text="物件順序（目前圖層）" />
-                                        <StackPanel Orientation="Horizontal" Spacing="4">
-                                            <Button Click="BringForward_Click" Content="上移" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="上移一層" ToolTipService.ToolTip="上移一層" />
-                                            <Button Click="SendBackward_Click" Content="下移" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="下移一層" ToolTipService.ToolTip="下移一層" />
-                                            <Button Click="BringToFront_Click" Content="置頂" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="移至最上層" ToolTipService.ToolTip="移至最上層" />
-                                            <Button Click="SendToBack_Click" Content="置底" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="移至最下層" ToolTipService.ToolTip="移至最下層" />
-                                        </StackPanel>
-
-                                        <TextBlock FontWeight="SemiBold" Text="對齊" />
-                                        <StackPanel Orientation="Horizontal" Spacing="4">
-                                            <Button Click="AlignLeft_Click" Content="左" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="靠左對齊" ToolTipService.ToolTip="靠左對齊" />
-                                            <Button Click="AlignCenterX_Click" Content="中" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="水平置中對齊" ToolTipService.ToolTip="水平置中對齊" />
-                                            <Button Click="AlignRight_Click" Content="右" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="靠右對齊" ToolTipService.ToolTip="靠右對齊" />
-                                            <Button Click="AlignTop_Click" Content="上" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="靠上對齊" ToolTipService.ToolTip="靠上對齊" />
-                                            <Button Click="AlignCenterY_Click" Content="中" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="垂直置中對齊" ToolTipService.ToolTip="垂直置中對齊" />
-                                            <Button Click="AlignBottom_Click" Content="下" Style="{StaticResource CommandButtonStyle}" AutomationProperties.Name="靠下對齊" ToolTipService.ToolTip="靠下對齊" />
-                                        </StackPanel>
-                                    </StackPanel>
-
-                                    <StackPanel x:Name="TextSection" Spacing="8" Visibility="Collapsed">
-                                        <TextBlock FontWeight="SemiBold" Text="文字" />
-                                        <ComboBox x:Name="FontFamilyCombo" Header="字型" SelectionChanged="FontFamilyCombo_SelectionChanged" />
-                                        <controls:NumericField x:Name="FontSizeBox" Header="字型大小" Minimum="8" Maximum="200" ValueChanged="FontSizeBox_ValueChanged" />
-                                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left">
+                                    <StackPanel x:Name="TextSection" Spacing="6" Visibility="Collapsed">
+                                        <TextBlock FontSize="13" FontWeight="SemiBold" Text="文字" />
+                                        <ComboBox x:Name="FontFamilyCombo" HorizontalAlignment="Stretch" DisplayMemberPath="DisplayName" Header="字型" SelectionChanged="FontFamilyCombo_SelectionChanged" />
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <controls:NumericField x:Name="FontSizeBox" Grid.Column="0" Header="字型大小" Minimum="8" Maximum="500" ValueChanged="FontSizeBox_ValueChanged" />
+                                            <controls:NumericField x:Name="LineSpacingBox" Grid.Column="1" Header="行距" Minimum="0.8" Maximum="3" Step="0.1" ValueChanged="LineSpacingBox_ValueChanged" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
                                             <ComboBox
                                                 x:Name="FontWeightCombo"
                                                 x:Uid="FontWeightCombo"
+                                                Grid.Column="0"
+                                                HorizontalAlignment="Stretch"
                                                 Header="字型粗細"
                                                 SelectedIndex="1"
                                                 SelectionChanged="FontWeightCombo_SelectionChanged">
@@ -725,15 +771,44 @@
                                             </ComboBox>
                                             <controls:ColorSwatchButton
                                                 x:Name="TextColorButton"
+                                                Grid.Column="1"
                                                 VerticalAlignment="Bottom"
                                                 Label="文字顏色"
                                                 ColorChanged="TextColorButton_ColorChanged" />
-                                        </StackPanel>
-                                        <StackPanel Orientation="Horizontal" Spacing="4">
-                                            <ToggleButton x:Name="ItalicToggle" Click="ItalicToggle_Click" Content="斜體" />
-                                            <ToggleButton x:Name="UnderlineToggle" Click="UnderlineToggle_Click" Content="底線" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <ToggleButton
+                                                x:Name="BoldToggle"
+                                                x:Uid="BoldToggle"
+                                                Grid.Column="0"
+                                                MinWidth="48"
+                                                Click="BoldToggle_Click"
+                                                Content="粗體"
+                                                Style="{StaticResource InspectorToggleButtonStyle}" />
+                                            <ToggleButton
+                                                x:Name="ItalicToggle"
+                                                Grid.Column="1"
+                                                MinWidth="48"
+                                                Click="ItalicToggle_Click"
+                                                Content="斜體"
+                                                Style="{StaticResource InspectorToggleButtonStyle}" />
+                                            <ToggleButton
+                                                x:Name="UnderlineToggle"
+                                                Grid.Column="2"
+                                                MinWidth="48"
+                                                Click="UnderlineToggle_Click"
+                                                Content="底線"
+                                                Style="{StaticResource InspectorToggleButtonStyle}" />
                                             <ComboBox
                                                 x:Name="AlignCombo"
+                                                Grid.Column="3"
+                                                HorizontalAlignment="Stretch"
                                                 AutomationProperties.Name="文字對齊"
                                                 SelectedIndex="0"
                                                 SelectionChanged="AlignCombo_SelectionChanged"
@@ -742,13 +817,166 @@
                                                 <ComboBoxItem Content="置中" Tag="Center" />
                                                 <ComboBoxItem Content="靠右" Tag="Right" />
                                             </ComboBox>
-                                        </StackPanel>
-                                        <controls:NumericField x:Name="LineSpacingBox" Header="行距" Minimum="0.8" Maximum="3" Step="0.1" ValueChanged="LineSpacingBox_ValueChanged" />
+                                        </Grid>
                                     </StackPanel>
 
-                                    <StackPanel x:Name="ImageSection" Spacing="8" Visibility="Collapsed">
-                                        <TextBlock FontWeight="SemiBold" Text="圖片" />
-                                        <Button Click="ReplaceImage_Click" Content="替換圖片" Style="{StaticResource CommandButtonStyle}" />
+                                    <StackPanel x:Name="ImageSection" Spacing="6" Visibility="Collapsed">
+                                        <TextBlock FontSize="13" FontWeight="SemiBold" Text="圖片" />
+                                        <Button Click="ReplaceImage_Click" Content="替換圖片" Style="{StaticResource InspectorButtonStyle}" />
+                                    </StackPanel>
+
+                                    <Grid x:Name="OpacitySection" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock
+                                            Grid.Column="0"
+                                            FontSize="12"
+                                            FontWeight="SemiBold"
+                                            VerticalAlignment="Center"
+                                            Text="透明度" />
+                                        <Slider
+                                            x:Name="OpacitySlider"
+                                            Grid.Column="1"
+                                            Margin="0,-4"
+                                            VerticalAlignment="Center"
+                                            Maximum="1"
+                                            Minimum="0"
+                                            StepFrequency="0.05"
+                                            ValueChanged="OpacitySlider_ValueChanged" />
+                                        <TextBlock
+                                            x:Name="OpacityValueText"
+                                            Grid.Column="2"
+                                            MinWidth="38"
+                                            FontSize="12"
+                                            TextAlignment="Right"
+                                            VerticalAlignment="Center"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Text="100%" />
+                                    </Grid>
+
+                                    <StackPanel x:Name="ObjectSection" Spacing="6" Visibility="Collapsed">
+                                        <Border Height="1" Margin="0,2" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                        <Grid x:Name="GroupSection" ColumnSpacing="4" Visibility="Collapsed">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock
+                                                x:Uid="GroupSectionHeader"
+                                                Grid.Column="0"
+                                                MinWidth="32"
+                                                FontSize="12"
+                                                FontWeight="SemiBold"
+                                                VerticalAlignment="Center"
+                                                Text="群組" />
+                                            <Button
+                                                x:Uid="GroupButton"
+                                                x:Name="GroupButton"
+                                                Grid.Column="1"
+                                                Click="GroupMenuItem_Click"
+                                                Content="群組"
+                                                Style="{StaticResource InspectorButtonStyle}"
+                                                AutomationProperties.Name="將選取物件設為群組"
+                                                ToolTipService.ToolTip="群組 (Ctrl+G)" />
+                                            <Button
+                                                x:Uid="UngroupButton"
+                                                x:Name="UngroupButton"
+                                                Grid.Column="2"
+                                                Click="UngroupMenuItem_Click"
+                                                Content="取消群組"
+                                                Style="{StaticResource InspectorButtonStyle}"
+                                                AutomationProperties.Name="取消選取物件的群組"
+                                                ToolTipService.ToolTip="取消群組 (Ctrl+Shift+G)" />
+                                        </Grid>
+
+                                        <Grid ColumnSpacing="4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock
+                                                Grid.Column="0"
+                                                MinWidth="32"
+                                                FontSize="12"
+                                                FontWeight="SemiBold"
+                                                VerticalAlignment="Center"
+                                                Text="旋轉" />
+                                            <Button Grid.Column="1" Click="Rotate0_Click" Content="0°" Style="{StaticResource InspectorButtonStyle}" AutomationProperties.Name="旋轉 0 度" ToolTipService.ToolTip="旋轉 0 度" />
+                                            <Button Grid.Column="2" Click="Rotate90_Click" Content="90°" Style="{StaticResource InspectorButtonStyle}" AutomationProperties.Name="旋轉 90 度" ToolTipService.ToolTip="旋轉 90 度" />
+                                            <Button Grid.Column="3" Click="Rotate180_Click" Content="180°" Style="{StaticResource InspectorButtonStyle}" AutomationProperties.Name="旋轉 180 度" ToolTipService.ToolTip="旋轉 180 度" />
+                                            <Button Grid.Column="4" Click="Rotate270_Click" Content="270°" Style="{StaticResource InspectorButtonStyle}" AutomationProperties.Name="旋轉 270 度" ToolTipService.ToolTip="旋轉 270 度" />
+                                        </Grid>
+
+                                        <Grid ColumnSpacing="4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock
+                                                Grid.Column="0"
+                                                MinWidth="32"
+                                                FontSize="12"
+                                                FontWeight="SemiBold"
+                                                VerticalAlignment="Center"
+                                                Text="翻轉" />
+                                            <Button Grid.Column="1" Click="FlipHorizontal_Click" Content="水平翻轉" Style="{StaticResource InspectorButtonStyle}" AutomationProperties.Name="水平翻轉" ToolTipService.ToolTip="水平翻轉" />
+                                            <Button Grid.Column="2" Click="FlipVertical_Click" Content="垂直翻轉" Style="{StaticResource InspectorButtonStyle}" AutomationProperties.Name="垂直翻轉" ToolTipService.ToolTip="垂直翻轉" />
+                                        </Grid>
+
+                                        <Grid ColumnSpacing="4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock
+                                                Grid.Column="0"
+                                                MinWidth="32"
+                                                FontSize="12"
+                                                FontWeight="SemiBold"
+                                                VerticalAlignment="Center"
+                                                ToolTipService.ToolTip="物件順序（目前圖層）"
+                                                Text="順序" />
+                                            <Button Grid.Column="1" Click="BringForward_Click" Content="上移" Padding="4,4" Style="{StaticResource InspectorButtonStyle}" AutomationProperties.Name="上移一層" ToolTipService.ToolTip="上移一層" />
+                                            <Button Grid.Column="2" Click="SendBackward_Click" Content="下移" Padding="4,4" Style="{StaticResource InspectorButtonStyle}" AutomationProperties.Name="下移一層" ToolTipService.ToolTip="下移一層" />
+                                            <Button Grid.Column="3" Click="BringToFront_Click" Content="置頂" Padding="4,4" Style="{StaticResource InspectorButtonStyle}" AutomationProperties.Name="移至最上層" ToolTipService.ToolTip="移至最上層" />
+                                            <Button Grid.Column="4" Click="SendToBack_Click" Content="置底" Padding="4,4" Style="{StaticResource InspectorButtonStyle}" AutomationProperties.Name="移至最下層" ToolTipService.ToolTip="移至最下層" />
+                                        </Grid>
+
+                                        <Grid ColumnSpacing="3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock
+                                                Grid.Column="0"
+                                                MinWidth="32"
+                                                FontSize="12"
+                                                FontWeight="SemiBold"
+                                                VerticalAlignment="Center"
+                                                Text="對齊" />
+                                            <Button Grid.Column="1" Click="AlignLeft_Click" Content="左" Padding="2,4" Style="{StaticResource InspectorButtonStyle}" AutomationProperties.Name="靠左對齊" ToolTipService.ToolTip="靠左對齊" />
+                                            <Button Grid.Column="2" Click="AlignCenterX_Click" Content="中" Padding="2,4" Style="{StaticResource InspectorButtonStyle}" AutomationProperties.Name="水平置中對齊" ToolTipService.ToolTip="水平置中對齊" />
+                                            <Button Grid.Column="3" Click="AlignRight_Click" Content="右" Padding="2,4" Style="{StaticResource InspectorButtonStyle}" AutomationProperties.Name="靠右對齊" ToolTipService.ToolTip="靠右對齊" />
+                                            <Button Grid.Column="4" Click="AlignTop_Click" Content="上" Padding="2,4" Style="{StaticResource InspectorButtonStyle}" AutomationProperties.Name="靠上對齊" ToolTipService.ToolTip="靠上對齊" />
+                                            <Button Grid.Column="5" Click="AlignCenterY_Click" Content="中" Padding="2,4" Style="{StaticResource InspectorButtonStyle}" AutomationProperties.Name="垂直置中對齊" ToolTipService.ToolTip="垂直置中對齊" />
+                                            <Button Grid.Column="6" Click="AlignBottom_Click" Content="下" Padding="2,4" Style="{StaticResource InspectorButtonStyle}" AutomationProperties.Name="靠下對齊" ToolTipService.ToolTip="靠下對齊" />
+                                        </Grid>
                                     </StackPanel>
                                 </StackPanel>
                             </ScrollViewer>
@@ -805,51 +1033,194 @@
                                 </StackPanel>
                             </ScrollViewer>
                         </TabViewItem>
-                        <TabViewItem x:Uid="InspectorCanvasTab" Header="畫布" IsClosable="False">
+                        <TabViewItem
+                            x:Name="InspectorCanvasTab"
+                            x:Uid="InspectorCanvasTab"
+                            Header="畫布"
+                            IsClosable="False">
                             <ScrollViewer VerticalScrollBarVisibility="Auto">
-                                <StackPanel x:Name="InspectorCanvasPanel" Padding="12" Spacing="12">
+                                <StackPanel x:Name="InspectorCanvasPanel" Padding="12,8" Spacing="8">
                                     <StackPanel x:Name="CanvasSection" Spacing="8">
-                                        <TextBlock x:Uid="CanvasSectionHeader" FontWeight="SemiBold" Text="畫布" />
-                                        <ToggleSwitch
-                                            x:Uid="ShowGridToggle"
-                                            x:Name="ShowGridToggle"
-                                            Header="顯示格線"
-                                            Toggled="ShowGridToggle_Toggled" />
-                                        <ToggleSwitch
-                                            x:Uid="SnapToGridToggle"
-                                            x:Name="SnapToGridToggle"
-                                            Header="吸附至格線"
-                                            Toggled="SnapToGridToggle_Toggled" />
-                                        <ToggleSwitch
-                                            x:Uid="AutoSelectToolToggle"
-                                            x:Name="AutoSelectToolToggle"
-                                            Header="點擊物件自動選擇選取工具"
-                                            Toggled="AutoSelectToolToggle_Toggled" />
-                                        <ComboBox
-                                            x:Uid="CanvasSizeCombo"
-                                            x:Name="CanvasSizeCombo"
-                                            Header="畫布尺寸"
-                                            SelectionChanged="CanvasSizeCombo_SelectionChanged">
-                                            <ComboBoxItem x:Uid="CanvasSizeA4Landscape" Content="A4 橫式" Tag="A4L" />
-                                            <ComboBoxItem x:Uid="CanvasSizeA4Portrait" Content="A4 直式" Tag="A4P" />
-                                            <ComboBoxItem x:Uid="CanvasSizeA3Landscape" Content="A3 橫式" Tag="A3L" />
-                                            <ComboBoxItem x:Uid="CanvasSizeLetterLandscape" Content="Letter 橫式" Tag="LetterL" />
-                                            <ComboBoxItem x:Uid="CanvasSizeWide" Content="16:9" Tag="Wide" />
-                                        </ComboBox>
-                                        <TextBlock x:Uid="CanvasBackgroundHeader" FontWeight="SemiBold" Text="畫布背景" />
-                                        <Grid x:Name="CanvasBackgroundGrid" ColumnSpacing="4" RowSpacing="4">
+                                        <StackPanel Spacing="6">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock
+                                                    x:Uid="CanvasZoomLabel"
+                                                    Grid.Column="0"
+                                                    FontSize="12"
+                                                    FontWeight="SemiBold"
+                                                    VerticalAlignment="Center"
+                                                    Text="縮放" />
+                                                <Slider
+                                                    x:Name="ZoomSlider"
+                                                    Grid.Column="1"
+                                                    Margin="0,-4"
+                                                    VerticalAlignment="Center"
+                                                    AutomationProperties.Name="畫布縮放"
+                                                    ValueChanged="ZoomSlider_ValueChanged" />
+                                                <TextBlock
+                                                    x:Name="ZoomText"
+                                                    Grid.Column="2"
+                                                    MinWidth="40"
+                                                    FontSize="12"
+                                                    TextAlignment="Right"
+                                                    VerticalAlignment="Center"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="100%" />
+                                            </Grid>
+                                            <Grid ColumnSpacing="4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="1.6*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Button
+                                                    Grid.Column="0"
+                                                    Click="ZoomOut_Click"
+                                                    Content="－"
+                                                    Style="{StaticResource InspectorButtonStyle}"
+                                                    ToolTipService.ToolTip="縮小 (Ctrl+-)"
+                                                    AutomationProperties.Name="縮小" />
+                                                <Button
+                                                    Grid.Column="1"
+                                                    Click="ZoomIn_Click"
+                                                    Content="＋"
+                                                    Style="{StaticResource InspectorButtonStyle}"
+                                                    ToolTipService.ToolTip="放大 (Ctrl++)"
+                                                    AutomationProperties.Name="放大" />
+                                                <Button
+                                                    Grid.Column="2"
+                                                    Click="Zoom100_Click"
+                                                    Content="100%"
+                                                    Style="{StaticResource InspectorButtonStyle}"
+                                                    ToolTipService.ToolTip="重設為 100% (Ctrl+0)"
+                                                    AutomationProperties.Name="縮放重設為百分之百" />
+                                                <Button
+                                                    Grid.Column="3"
+                                                    Click="FitButton_Click"
+                                                    Content="適合視窗"
+                                                    Style="{StaticResource InspectorButtonStyle}"
+                                                    ToolTipService.ToolTip="適合視窗 (Ctrl+1)"
+                                                    AutomationProperties.Name="適合視窗" />
+                                            </Grid>
+                                        </StackPanel>
+
+                                        <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                                        <StackPanel Spacing="4">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock
+                                                    x:Uid="ShowGridLabel"
+                                                    Grid.Column="0"
+                                                    FontSize="13"
+                                                    VerticalAlignment="Center"
+                                                    Text="顯示格線" />
+                                                <ToggleSwitch
+                                                    x:Name="ShowGridToggle"
+                                                    Grid.Column="1"
+                                                    MinWidth="0"
+                                                    OnContent=""
+                                                    OffContent=""
+                                                    AutomationProperties.Name="顯示格線"
+                                                    Toggled="ShowGridToggle_Toggled" />
+                                            </Grid>
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock
+                                                    x:Uid="SnapToGridLabel"
+                                                    Grid.Column="0"
+                                                    FontSize="13"
+                                                    VerticalAlignment="Center"
+                                                    Text="吸附至格線" />
+                                                <ToggleSwitch
+                                                    x:Name="SnapToGridToggle"
+                                                    Grid.Column="1"
+                                                    MinWidth="0"
+                                                    OnContent=""
+                                                    OffContent=""
+                                                    AutomationProperties.Name="吸附至格線"
+                                                    Toggled="SnapToGridToggle_Toggled" />
+                                            </Grid>
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock
+                                                    x:Uid="AutoSelectToolLabel"
+                                                    Grid.Column="0"
+                                                    FontSize="13"
+                                                    VerticalAlignment="Center"
+                                                    Text="點擊物件自動選擇選取工具" />
+                                                <ToggleSwitch
+                                                    x:Name="AutoSelectToolToggle"
+                                                    Grid.Column="1"
+                                                    MinWidth="0"
+                                                    OnContent=""
+                                                    OffContent=""
+                                                    AutomationProperties.Name="點擊物件自動選擇選取工具"
+                                                    Toggled="AutoSelectToolToggle_Toggled" />
+                                            </Grid>
+                                        </StackPanel>
+
+                                        <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                                        <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
+                                            <TextBlock
+                                                x:Uid="CanvasSizeLabel"
+                                                Grid.Column="0"
+                                                FontSize="12"
+                                                FontWeight="SemiBold"
+                                                VerticalAlignment="Center"
+                                                Text="畫布尺寸" />
+                                            <ComboBox
+                                                x:Name="CanvasSizeCombo"
+                                                Grid.Column="1"
+                                                HorizontalAlignment="Stretch"
+                                                AutomationProperties.Name="畫布尺寸"
+                                                SelectionChanged="CanvasSizeCombo_SelectionChanged">
+                                                <ComboBoxItem x:Uid="CanvasSizeA4Landscape" Content="A4 橫式" Tag="A4L" />
+                                                <ComboBoxItem x:Uid="CanvasSizeA4Portrait" Content="A4 直式" Tag="A4P" />
+                                                <ComboBoxItem x:Uid="CanvasSizeA3Landscape" Content="A3 橫式" Tag="A3L" />
+                                                <ComboBoxItem x:Uid="CanvasSizeLetterLandscape" Content="Letter 橫式" Tag="LetterL" />
+                                                <ComboBoxItem x:Uid="CanvasSizeWide" Content="16:9" Tag="Wide" />
+                                            </ComboBox>
                                         </Grid>
+
+                                        <StackPanel Spacing="6">
+                                            <TextBlock x:Uid="CanvasBackgroundHeader" FontSize="12" FontWeight="SemiBold" Text="畫布背景" />
+                                            <Grid x:Name="CanvasBackgroundGrid" ColumnSpacing="4" RowSpacing="4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                            </Grid>
+                                        </StackPanel>
                                     </StackPanel>
                                 </StackPanel>
                             </ScrollViewer>
@@ -857,6 +1228,25 @@
                     </TabView>
                 </Grid>
             </Border>
+
+            <Button
+                x:Uid="InspectorExpandButton"
+                x:Name="InspectorExpandButton"
+                Grid.Column="1"
+                Margin="0,8,8,0"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Top"
+                Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Click="InspectorExpandButton_Click"
+                Style="{StaticResource ActionButtonStyle}"
+                Visibility="Collapsed"
+                ToolTipService.ToolTip="展開屬性面板"
+                AutomationProperties.Name="展開屬性面板">
+                <FontIcon FontSize="14" Glyph="&#xE76B;" />
+            </Button>
 
             <Border
                 x:Name="DeleteToast"
@@ -929,15 +1319,11 @@
             Background="{ThemeResource LayerFillColorDefaultBrush}"
             BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
             BorderThickness="0,1,0,0">
-            <Grid ColumnSpacing="12">
+            <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
                 <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8">
                     <TextBlock x:Name="DirtyText" VerticalAlignment="Center" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
                     <TextBlock x:Name="StatusTextBlock" VerticalAlignment="Center" Text="就緒" />
@@ -953,57 +1339,6 @@
                         VerticalAlignment="Center"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         FontSize="12" />
-                </StackPanel>
-                <StackPanel
-                    Grid.Row="0"
-                    Grid.RowSpan="2"
-                    Grid.Column="1"
-                    HorizontalAlignment="Right"
-                    VerticalAlignment="Center"
-                    Orientation="Horizontal"
-                    Spacing="8">
-                    <ToggleButton
-                        x:Name="InspectorToggle"
-                        MinHeight="34"
-                        Padding="10,6"
-                        AutomationProperties.Name="屬性面板"
-                        Click="InspectorToggle_Click"
-                        Content="屬性"
-                        CornerRadius="6"
-                        IsChecked="True"
-                        ToolTipService.ToolTip="顯示或隱藏屬性面板" />
-                    <TextBlock VerticalAlignment="Center" Text="縮放" />
-                    <Slider x:Name="ZoomSlider" Width="150" ValueChanged="ZoomSlider_ValueChanged" />
-                    <Button
-                        Click="ZoomOut_Click"
-                        Content="－"
-                        Style="{StaticResource CommandButtonStyle}"
-                        ToolTipService.ToolTip="縮小 (Ctrl+-)"
-                        AutomationProperties.Name="縮小" />
-                    <TextBlock
-                        x:Name="ZoomText"
-                        MinWidth="48"
-                        VerticalAlignment="Center"
-                        Text="100%"
-                        TextAlignment="Center" />
-                    <Button
-                        Click="ZoomIn_Click"
-                        Content="＋"
-                        Style="{StaticResource CommandButtonStyle}"
-                        ToolTipService.ToolTip="放大 (Ctrl++)"
-                        AutomationProperties.Name="放大" />
-                    <Button
-                        Click="Zoom100_Click"
-                        Content="100%"
-                        Style="{StaticResource CommandButtonStyle}"
-                        ToolTipService.ToolTip="重設為 100% (Ctrl+0)"
-                        AutomationProperties.Name="縮放重設為百分之百" />
-                    <Button
-                        Click="FitButton_Click"
-                        Content="適合視窗"
-                        Style="{StaticResource CommandButtonStyle}"
-                        ToolTipService.ToolTip="適合視窗 (Ctrl+1)"
-                        AutomationProperties.Name="適合視窗" />
                 </StackPanel>
             </Grid>
         </Border>

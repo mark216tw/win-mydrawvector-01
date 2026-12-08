@@ -4,6 +4,208 @@
 
 ---
 
+## 2026-12-08 - v1.17.14
+
+### 目標
+以實際字形墨跡上下邊界（ink bounds）對齊選取框垂直中心，同時解決細明體／新細明體／標楷體偏上與微軟正黑體偏下的問題。
+
+### 變更
+- `src/MyDrawVector.Core/Export/ExportTextLayout.cs`：
+  - 新增 `MeasureInkVerticalBounds` 與 `ComputeCenteredTopOffset`，直接以 `SKFont.MeasureText` 取得第一行最高筆畫與最後一行最低筆畫（含底線），精準計算讓字形墨跡垂直置中於外框的 `TopOffset`。
+  - 新增 `GetCanvasLayout` 回傳 `(IsMultiLine, TopOffset)` 供畫布直接使用，並與 `Build`（PNG／JPG／SVG／PDF 匯出）共用同一套墨跡置中公式。
+- `src/MyDrawVector/MainWindow.Rendering.cs`：
+  - 畫布文字容器改用 `Canvas` 承載 `TextBlock`，直接以 `Canvas.SetTop(block, layout.TopOffset)` 定位，避免 `Grid` 依 `DesiredSize` 置中時受各字型內建 ascent／descent 不對稱影響（細明體／標楷體低 ascent 偏上、微軟正黑體高 ascent 偏下）。
+- `tests/MyDrawVector.Core.Tests/GeometryTests.cs`：新增細明體、標楷體（正向向下補償）與微軟正黑體（負向向上補償）的 `GetCanvasLayout` 單元測試。
+- `Directory.Build.props`、`src/MyDrawVector/app.manifest`：版本更新為 `1.17.14`（`FileVersion` `1.17.14.0`）。
+
+### 問題與解法
+- 單純將 `TextBlock` 在 `Grid` 內垂直置中仍受字型本身的 `Ascent` 差異影響：細明體／新細明體／標楷體 `Ascent ≈ 0.80` 導致筆畫貼頂而偏上，微軟正黑體 `Ascent ≈ 1.08` 導致筆畫上方留白過大而偏下。改用 `SKFont.MeasureText` 實測墨跡上下界並以 `Canvas.SetTop` 直接對齊墨跡中心至外框中心，讓所有字型在畫布與匯出皆上下等距。
+
+### 待辦
+- 尚未實機驗證 ARM64、Windows 10 1809、高 DPI 與高對比。
+
+### 驗證
+- `dotnet build MyDrawVector.slnx -c Debug`：0 警告、0 錯誤。
+- `dotnet test tests\MyDrawVector.Core.Tests\MyDrawVector.Core.Tests.csproj -c Debug`：112 項通過。
+- `dotnet format MyDrawVector.slnx --verify-no-changes`：通過。
+- x64 與 ARM64 Release 可攜式版發行成功，`MyDrawVector.pri`、`Assets\app.ico` 與 DLL 齊全，`FileVersion` 為 `1.17.14.0`。
+
+---
+
+## 2026-12-08 - v1.17.13
+
+### 目標
+進一步修正細明體、新細明體、標楷體在選取文字時外框下方空間仍大於上方的問題。
+
+### 變更
+- `src/MyDrawVector.Core/Export/ExportTextLayout.cs`：
+  - `ComputeInkHeight` 改為以最後一行實際字高（`baseline + descent`）為準，不再把最後一行下方多餘的 `LineHeight` 空白計入內容高度。
+  - 新增 `GetCanvasVerticalMetrics`（與 `GetTrailingLeading`），依實際字型度量計算是否多行與尾端多餘行距（細明體／新細明體／標楷體自然行高為 `1.0 × FontSize`，在 `1.2` 行距下尾端多出 `0.2 × FontSize`）。
+- `src/MyDrawVector/MainWindow.Rendering.cs`：
+  - 單行文字不強制套用 `BlockLineHeight`（改用 `LineHeight = 0` 與 `LineStackingStrategy.MaxHeight`），徹底消除細明體／新細明體／標楷體單行下方多餘行距。
+  - 多行文字維持 `BlockLineHeight` 以保留行間距，並以 `Margin.Bottom = -trailingLeading` 抵銷最後一行下方多出的行距空白，使整段文字在外框中真正上下置中。
+- `tests/MyDrawVector.Core.Tests/GeometryTests.cs`：補齊細明體與微軟正黑體的 `GetTrailingLeading` 驗證測試。
+- `Directory.Build.props`、`src/MyDrawVector/app.manifest`：版本更新為 `1.17.13`（`FileVersion` `1.17.13.0`）。
+
+### 問題與解法
+- 微軟正黑體與 Segoe UI 自然行高為 `1.33 × FontSize`（大於預設 `1.2` 行距），因此 `BlockLineHeight` 不會在下方產生多餘空白；但細明體、新細明體與標楷體自然行高為 `1.0 × FontSize`，套用 `LineHeight = 1.2 × FontSize` 與 `BlockLineHeight` 時會在最後一行下方硬塞 `0.2 × FontSize` 空白，即使 `TextBlock` 置中仍會呈現下方空間偏大。改為單行使用自然行高、多行扣抵尾端多餘行距，並同步修正匯出端內容高度計算後，各字型上下留白一致。
+
+### 待辦
+- 尚未實機驗證 ARM64、Windows 10 1809、高 DPI 與高對比。
+
+---
+
+## 2026-12-08 - v1.17.12
+
+### 目標
+修正文字選取外框、系統選單結構、色盤選項數量與多邊形浮動工具列：
+1. 修正選取文字時外框下方空間比上方大的問題。
+2. 系統選單將「說明 → 快捷鍵一覽」移至「設定 → 關於 MyDrawVector」上方，並移除「說明」選單。
+3. 顏色選單新增 12 個預設顏色（共 32 色，8×4 排列）。
+4. 畫布背景新增 4 個選項（共 14 種，7×2 排列）。
+5. 修正選取多邊形時下方未顯示浮動工具列的問題。
+
+### 變更
+- `src/MyDrawVector.Core/Export/ExportTextLayout.cs`、`src/MyDrawVector.Core/Export/RasterExporter.cs`、`src/MyDrawVector.Core/Export/SvgExporter.cs`、`src/MyDrawVector.Core/Export/PdfExporter.cs`：
+  - 新增 `ExportTextLines.TopOffset` 於外框高於文字內容時垂直置中文字，並同步套用於 PNG／JPG／SVG／PDF 匯出。
+  - 新增 `ExportTextLayout.MeasureContentHeight` 計算貼合文字內容的初始外框高度。
+- `src/MyDrawVector/MainWindow.Rendering.cs`、`src/MyDrawVector/MainWindow.Interaction.cs`、`src/MyDrawVector/MainWindow.Commands.cs`：
+  - 畫布文字改以 `Grid` 容器承載 `TextBlock` 並於高度足夠時垂直置中，避免剩餘高度全部堆積在底部；新增與貼上文字時改用 `MeasureContentHeight` 計算初始高度。
+- `src/MyDrawVector/MainWindow.xaml`、`src/MyDrawVector/Strings/zh-Hant/Resources.resw`：
+  - 將 `ShortcutsMenuItem` 移至 `SettingsMenu` 內的 `AboutMenuItem` 上方並移除 `HelpMenu`。
+  - 補齊新增 12 個預設顏色與 4 個畫布背景的繁體中文名稱資源。
+- `src/MyDrawVector/Helpers/FillColorPalette.cs`、`src/MyDrawVector/Controls/ColorSwatchButton.xaml`、`src/MyDrawVector/Controls/ColorSwatchButton.xaml.cs`：擴充預設顏色至 32 色並調整為 8×4 網格排列。
+- `src/MyDrawVector/Helpers/CanvasBackgroundPalette.cs`、`src/MyDrawVector/MainWindow.xaml`、`src/MyDrawVector/MainWindow.xaml.cs`：新增深藍灰、黑板綠、淺橘色、淺紫色共 4 個畫布背景並調整為 7×2 網格排列。
+- `src/MyDrawVector/MainWindow.Polygon.cs`：`RenderPolygonEditOverlay` 改為呼叫 `PositionSelectionActions()`，讓選取多邊形時正常顯示下方浮動工具列（拖曳期間仍自動隱藏）。
+- `tests/MyDrawVector.Core.Tests/GeometryTests.cs`：新增文字垂直置中與內容高度量測單元測試。
+- `Directory.Build.props`、`src/MyDrawVector/app.manifest`：版本更新為 `1.17.12`（`FileVersion` `1.17.12.0`）。
+
+### 問題與解法
+- 文字選取框下方留白過大，主因為新建／貼上文字寫死 90／100 px 高度，且 `TextBlock` 撐滿外框並靠上對齊；改為依文字內容計算初始高度並在外框內垂直置中（同步匯出管線），上下空間一致。
+- 點擊多邊形會直接進入頂點編輯模式，原本 `RenderPolygonEditOverlay` 主動呼叫 `HideSelectionActions()` 導致下方浮動工具列被隱藏；改呼叫 `PositionSelectionActions()` 後可同時保留頂點編輯與浮動操作列。
+
+### 待辦
+- 尚未實機驗證 ARM64、Windows 10 1809、高 DPI 與高對比。
+
+---
+
+## 2026-12-08 - v1.17.11
+
+### 目標
+改善文字字型設定與操作：
+1. 字型大小上限由 200 提升至 500。
+2. 字型清單將 `Microsoft JhengHei` 顯示為「微軟正黑」，移除「Microsoft JhengHei UI」與「微軟雅黑」，並調整繁體中文字型順序為「細明體、新細明體、標楷體、微軟正黑」。
+3. 文字屬性面板新增「粗體」切換按鈕，並與「字型粗細」下拉選單雙向同步。
+
+### 變更
+- `src/MyDrawVector.Core/Models/TextObject.cs`、`src/MyDrawVector.Core/Editing/SelectionPropertyService.cs`、`src/MyDrawVector.Core/Export/ExportTextLayout.cs`、`src/MyDrawVector.Core/Export/SvgExporter.cs`、`src/MyDrawVector.Core/Export/RasterExporter.cs`、`src/MyDrawVector.Core/Export/PdfExporter.cs`：將 `TextObject.MaxFontSize` 提高為 `500`，統一畫布排版、屬性夾限與 SVG／PNG／JPG／PDF 匯出上限。
+- `src/MyDrawVector.Core/Editing/SelectionPropertySummary.cs`、`src/MyDrawVector.Core/Editing/SelectionPropertyService.cs`：新增 `Bold` 選取屬性彙整（依有效字重 `>= 700` 判斷）。
+- `src/MyDrawVector/Helpers/FontOption.cs`、`src/MyDrawVector/MainWindow.xaml.cs`、`src/MyDrawVector/MainWindow.xaml`、`src/MyDrawVector/MainWindow.Inspector.cs`、`src/MyDrawVector/MainWindow.Rendering.cs`、`src/MyDrawVector/Strings/zh-Hant/Resources.resw`：
+  - 新增 `FontOption` 分離字型實際名稱與顯示名稱，讓 `Microsoft JhengHei` 維持既有檔案相容性並顯示為「微軟正黑」。
+  - 調整字型清單：移除 `Microsoft JhengHei UI` 與 `微軟雅黑`，繁體中文字型依序排列為 `細明體`、`新細明體`、`標楷體`、`微軟正黑`。
+  - `FontSizeBox` 上限改為 `500`，畫布 `TextBlock` 字型上限同步使用 `TextObject.MaxFontSize`。
+  - 文字屬性列新增 `BoldToggle`（「粗體」）並與 `FontWeightCombo` 雙向同步。
+- `tests/MyDrawVector.Core.Tests/GeometryTests.cs`、`tests/MyDrawVector.Core.Tests/SelectionPropertyTests.cs`：補齊 500 pt 上限與 `Bold` 狀態彙整／切換測試。
+- `Directory.Build.props`、`src/MyDrawVector/app.manifest`：版本更新為 `1.17.11`（`FileVersion` `1.17.11.0`）。
+
+### 問題與解法
+- Windows 字型名稱為 `Microsoft JhengHei`（繁中為「微軟正黑體」），直接改存「微軟正黑」會造成字型解析與既有 `.mydraw` 檔案不相容；改以 `FontOption(FamilyName, DisplayName)` 保留實際字型名稱 `Microsoft JhengHei` 並在選單顯示「微軟正黑」。
+
+### 待辦
+- 尚未實機驗證 ARM64、Windows 10 1809、高 DPI 與高對比。
+
+---
+
+## 2026-12-08 - v1.17.10
+
+### 目標
+將文字物件隨邊框縮放的字型調整改為「以邊框內可完整顯示的最大字型為主」，避免單純乘以縮放比例導致文字超出邊框裁切或字型過小。
+
+### 變更
+- `src/MyDrawVector.Core/Export/ExportTextLayout.cs`：新增 `FitFontSize`，以二分搜尋在 8–200 pt 範圍內找出文字於目標寬高內可完整排版（含自動換行、行高與字形上下界，並保留 2% 水平安全邊距）的最大字型大小。
+- `src/MyDrawVector.Core/Export/ExportFontResolver.cs`：新增 `SKTypeface` 執行緒安全快取，避免拖曳縮放期間重複查詢與配置原生字型資源。
+- `src/MyDrawVector.Core/Models/TextObject.cs`、`src/MyDrawVector.Core/Geometry/GroupScaleSession.cs`、`src/MyDrawVector/MainWindow.Interaction.cs`、`src/MyDrawVector/MainWindow.xaml.cs`：單選與群組／多選縮放文字物件改用 `ExportTextLayout.FitFontSize`，移除舊的比例縮放 helper 與 `_dragStartFontSize`。
+- `tests/MyDrawVector.Core.Tests/GeometryTests.cs`、`tests/MyDrawVector.Core.Tests/GroupTransformTests.cs`：更新並補齊單行／多行文字最大字型適配與群組縮放單元測試。
+- `Directory.Build.props`、`src/MyDrawVector/app.manifest`：版本更新為 `1.17.10`（`FileVersion` `1.17.10.0`）。
+
+### 問題與解法
+- 原本依邊框寬高縮放比例乘算 `FontSize`，拉寬單邊或拉長窄框時容易超出高度遭裁切，或原本字型偏小時無法填滿新邊框；改為直接依文字內容、字型、行距與目標邊框尺寸二分搜尋最大可顯示字型並向下取至 0.1，同時兼顧畫布 `TextBlock` 顯示與匯出排版。
+
+### 待辦
+- 尚未實機驗證 ARM64、Windows 10 1809、高 DPI 與高對比。
+
+---
+
+## 2026-12-08 - v1.17.9
+
+### 目標
+改善文字縮放、線條外框操作、群組屬性顯示與偏好設定體驗：
+1. 文字物件隨邊框縮放自動放大／縮小字型大小。
+2. 群組屬性移至旋轉上方，並僅在選取兩個以上物件或群組物件時顯示。
+3. 改善直線／箭頭的選取控制點與命中範圍，改用雙端點拖曳操控。
+4. 偏好設定新增「畫圖後自動切換到選取工具」選項。
+
+### 變更
+- `src/MyDrawVector.Core/Models/TextObject.cs`、`src/MyDrawVector.Core/Geometry/GroupScaleSession.cs`、`src/MyDrawVector/MainWindow.Interaction.cs`、`src/MyDrawVector/MainWindow.xaml.cs`：新增 `TextObject.ScaleFontSize`，單選與群組／多選縮放文字物件時依邊框縮放比例同步調整字型大小（範圍 8–200）。
+- `src/MyDrawVector/MainWindow.xaml`、`src/MyDrawVector/MainWindow.Inspector.cs`：將群組屬性列（`GroupSection`）移至旋轉上方，並改為僅於 `selection.Count >= 2 || CanUngroupSelection` 時顯示。
+- `src/MyDrawVector.Core/Export/ExportGeometry.cs`、`src/MyDrawVector.Core/Models/ShapeObject.cs`、`src/MyDrawVector/Services/CanvasOverlayRenderer.cs`、`src/MyDrawVector/MainWindow.Rendering.cs`、`src/MyDrawVector/MainWindow.Interaction.cs`：
+  - 單選直線／箭頭時隱藏 8 點矩形外框與旋轉手柄，改顯示起點／終點兩個圓形端點控制點，拖曳任一端點即可自由調整長度與方向（按住 `Shift` 以 15° 對齊）。
+  - 修正繪製水平／垂直線段時因單邊寬高小於 8 px 而被重設為斜線的問題，並為細長或純水平／垂直線條提供最小 16 px 的可點擊命中帶。
+- `src/MyDrawVector/Services/AppSettings.cs`、`src/MyDrawVector/MainWindow.Commands.cs`、`src/MyDrawVector/MainWindow.Interaction.cs`、`src/MyDrawVector/Strings/zh-Hant/Resources.resw`：新增 `AutoSwitchToSelectAfterDraw` 偏好設定與 UI 開關，開啟後完成圖形、鉛筆或文字繪製時自動切回選取工具。
+- `tests/MyDrawVector.Core.Tests/GeometryTests.cs`、`tests/MyDrawVector.Core.Tests/GroupTransformTests.cs`：補齊文字字型縮放、群組文字縮放與水平／垂直線條命中及幾何測試。
+- `Directory.Build.props`、`src/MyDrawVector/app.manifest`：版本更新為 `1.17.9`（`FileVersion` `1.17.9.0`）。
+
+### 問題與解法
+- 原本直線／箭頭套用一般圖形的 8 控制點矩形外框，水平或垂直線段時 8 個控制點重疊且單軸小於 8 px 會被重設為 160×110 斜線；改為單選直線／箭頭時只顯示起迄雙端點圓形控制點並直接以端點世界座標反推 `ObjectTransform`，同時允許單軸為 0 並補足點擊命中帶寬度。
+
+### 待辦
+- 尚未實機驗證 ARM64、Windows 10 1809、高 DPI 與高對比。
+
+---
+
+## 2026-12-08 - v1.17.8
+
+### 目標
+最佳化右側屬性面板的排版密度，讓單選／多選物件時盡量無須捲動即可瀏覽全部屬性；未選取物件時自動顯示畫布屬性（含縮放與適合視窗），並簡化底部狀態列與改為標題列右側圖示收合屬性面板。
+
+### 變更
+- `src/MyDrawVector/Controls/NumericField.xaml`、`src/MyDrawVector/Controls/ColorSwatchButton.xaml`：縮小輸入框、加減按鈕與色票按鈕尺寸並支援水平延展，方便於雙欄網格內並排。
+- `src/MyDrawVector/MainWindow.xaml`：
+  - 新增精簡樣式 `InspectorButtonStyle`／`InspectorToggleButtonStyle`，重排物件屬性（填色／邊框雙欄並排、線條樣式與粗細並排、文字大小與行距並排、透明度單列滑桿、旋轉／翻轉／群組／順序／對齊改為同列左標籤＋等寬按鈕），大幅降低垂直高度。
+  - 將畫布縮放（滑桿、縮小、放大、100%、適合視窗）移入「畫布」分頁並精簡格線／吸附／自動選取開關與畫布尺寸為單列排版。
+  - 屬性面板收合按鈕移至「屬性」標題同列右側改以圖示顯示（`InspectorCollapseButton`），收合後於畫布右上角顯示展開圖示按鈕（`InspectorExpandButton`）。
+  - 移除底部狀態列的「屬性」切換鈕與畫布縮放相關控制項。
+- `src/MyDrawVector/MainWindow.Inspector.cs`、`src/MyDrawVector/MainWindow.xaml.cs`：啟動無選取時預設顯示「畫布」分頁；取消選取時自動切回「畫布」分頁；無填色圖形（直線／箭頭）時邊框按鈕跨欄對齊；精簡多選提示文字並改以收合／展開按鈕控制面板顯示。
+- `src/MyDrawVector/Strings/zh-Hant/Resources.resw`：補齊屬性標題、收合／展開按鈕與畫布屬性標籤資源。
+- `Directory.Build.props`、`src/MyDrawVector/app.manifest`：版本更新為 `1.17.8`（`FileVersion` `1.17.8.0`）。
+
+### 問題與解法
+- 原先每個屬性區塊皆獨立佔用標題列與多列控制項，單選矩形即超過 700 DIP 高度而需捲動；改為雙欄並排與單列標籤＋等寬按鈕後，一般圖形、文字、筆畫與畫布屬性皆壓縮至 ~340–440 DIP 內，在最小視窗高度（700 px）下亦可完整檢視。
+
+### 待辦
+- 尚未實機驗證 ARM64、Windows 10 1809、高 DPI 與高對比。
+
+---
+
+## 2026-12-08 - v1.17.7
+
+### 目標
+簡化多選物件時的選取外框線條，只保留必要的整體群組框、縮放控制點與旋轉手柄，避免多個物件外框重疊造成畫面雜亂。
+
+### 變更
+- `src/MyDrawVector/Services/CanvasOverlayRenderer.cs`：移除多選時的逐物件外框繪製（`_groupItemOutlines` 與相關物件池），`RenderMultiSelection` 僅保留整體虛線外框、8 個縮放控制點、旋轉連接線／手柄與吸附標記。
+- `src/MyDrawVector/MainWindow.Rendering.cs`：簡化 `RenderOverlay` 對 `RenderMultiSelection` 的呼叫。
+- `Directory.Build.props`、`src/MyDrawVector/app.manifest`：版本更新為 `1.17.7`（`FileVersion` `1.17.7.0`）。
+- `docs/ARCHITECTURE.md`、`docs/USER_GUIDE.md`：同步更新多選外框顯示說明。
+
+### 問題與解法
+- 多選未群組物件時原先會為每個物件繪製獨立外框，物件數較多時線條交錯干擾視線；移除逐物件外框後與單一群組顯示一致，僅保留必要變形控制外框。
+
+### 待辦
+- 尚未實機驗證 ARM64、Windows 10 1809、高 DPI 與高對比。
+
+---
+
 ## 2026-12-08 - v1.17.6
 
 ### 目標

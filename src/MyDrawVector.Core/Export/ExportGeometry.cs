@@ -55,8 +55,12 @@ public static class ExportGeometry
 
     public static List<PointD> BuildLinePoints(ShapeObject shape)
     {
-        var width = Math.Max(1, shape.Transform.Width);
-        var height = Math.Max(1, shape.Transform.Height);
+        var width = Math.Max(0, shape.Transform.Width);
+        var height = Math.Max(0, shape.Transform.Height);
+        if (width < 1e-3 && height < 1e-3)
+        {
+            width = 1;
+        }
         var points = new List<PointD>
         {
             new(0, 0),

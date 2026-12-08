@@ -29,7 +29,6 @@
   <data name="DeleteMenuItem.Text" xml:space="preserve"><value>刪除</value></data>
   <data name="SelectAllMenuItem.Text" xml:space="preserve"><value>全選</value></data>
   <data name="SettingsMenu.Title" xml:space="preserve"><value>設定</value></data>
-  <data name="HelpMenu.Title" xml:space="preserve"><value>說明</value></data>
   <data name="ShortcutsMenuItem.Text" xml:space="preserve"><value>快捷鍵一覽</value></data>
   <data name="PreferencesMenuItem.Text" xml:space="preserve"><value>偏好設定</value></data>
   <data name="AboutMenuItem.Text" xml:space="preserve"><value>關於 MyDrawVector</value></data>
@@ -104,19 +103,31 @@
   <data name="PresetColorGray" xml:space="preserve"><value>灰色</value></data>
   <data name="PresetColorLightGray" xml:space="preserve"><value>淺灰色</value></data>
   <data name="PresetColorWhite" xml:space="preserve"><value>白色</value></data>
+  <data name="PresetColorCream" xml:space="preserve"><value>米黃色</value></data>
+  <data name="PresetColorTan" xml:space="preserve"><value>駝色</value></data>
+  <data name="PresetColorDarkRed" xml:space="preserve"><value>深紅色</value></data>
   <data name="PresetColorRed" xml:space="preserve"><value>紅色</value></data>
+  <data name="PresetColorRose" xml:space="preserve"><value>玫瑰紅</value></data>
+  <data name="PresetColorCoral" xml:space="preserve"><value>珊瑚橘</value></data>
   <data name="PresetColorOrange" xml:space="preserve"><value>橙色</value></data>
   <data name="PresetColorAmber" xml:space="preserve"><value>琥珀色</value></data>
   <data name="PresetColorYellow" xml:space="preserve"><value>黃色</value></data>
+  <data name="PresetColorPeach" xml:space="preserve"><value>蜜桃色</value></data>
   <data name="PresetColorLime" xml:space="preserve"><value>萊姆綠</value></data>
   <data name="PresetColorGreen" xml:space="preserve"><value>綠色</value></data>
+  <data name="PresetColorForest" xml:space="preserve"><value>森林綠</value></data>
+  <data name="PresetColorEmerald" xml:space="preserve"><value>翡翠綠</value></data>
+  <data name="PresetColorMint" xml:space="preserve"><value>薄荷綠</value></data>
   <data name="PresetColorTeal" xml:space="preserve"><value>藍綠色</value></data>
   <data name="PresetColorCyan" xml:space="preserve"><value>青色</value></data>
   <data name="PresetColorSky" xml:space="preserve"><value>天空藍</value></data>
   <data name="PresetColorBlue" xml:space="preserve"><value>藍色</value></data>
+  <data name="PresetColorNavy" xml:space="preserve"><value>深藍色</value></data>
   <data name="PresetColorIndigo" xml:space="preserve"><value>靛藍色</value></data>
   <data name="PresetColorViolet" xml:space="preserve"><value>紫羅蘭色</value></data>
   <data name="PresetColorPurple" xml:space="preserve"><value>紫色</value></data>
+  <data name="PresetColorLavender" xml:space="preserve"><value>薰衣草紫</value></data>
+  <data name="PresetColorMagenta" xml:space="preserve"><value>洋紅色</value></data>
   <data name="PresetColorPink" xml:space="preserve"><value>粉紅色</value></data>
   <data name="PresetColorBrown" xml:space="preserve"><value>棕色</value></data>
   <data name="CanvasSectionHeader.Text" xml:space="preserve"><value>畫布</value></data>
@@ -140,12 +151,16 @@
   <data name="CanvasBackgroundWhite" xml:space="preserve"><value>白色</value></data>
   <data name="CanvasBackgroundLightGray" xml:space="preserve"><value>淺灰色</value></data>
   <data name="CanvasBackgroundGray" xml:space="preserve"><value>灰色</value></data>
+  <data name="CanvasBackgroundDarkSlate" xml:space="preserve"><value>深藍灰</value></data>
   <data name="CanvasBackgroundBlack" xml:space="preserve"><value>黑色</value></data>
+  <data name="CanvasBackgroundChalkboard" xml:space="preserve"><value>黑板綠</value></data>
   <data name="CanvasBackgroundCream" xml:space="preserve"><value>米色</value></data>
+  <data name="CanvasBackgroundLightYellow" xml:space="preserve"><value>淺黃色</value></data>
+  <data name="CanvasBackgroundLightOrange" xml:space="preserve"><value>淺橘色</value></data>
+  <data name="CanvasBackgroundLightPink" xml:space="preserve"><value>淺粉色</value></data>
+  <data name="CanvasBackgroundLightPurple" xml:space="preserve"><value>淺紫色</value></data>
   <data name="CanvasBackgroundLightBlue" xml:space="preserve"><value>淺藍色</value></data>
   <data name="CanvasBackgroundLightGreen" xml:space="preserve"><value>淺綠色</value></data>
-  <data name="CanvasBackgroundLightYellow" xml:space="preserve"><value>淺黃色</value></data>
-  <data name="CanvasBackgroundLightPink" xml:space="preserve"><value>淺粉色</value></data>
   <data name="RegisterAssociation" xml:space="preserve"><value>建立／更新檔案關聯</value></data>
   <data name="UnregisterAssociation" xml:space="preserve"><value>移除檔案關聯</value></data>
   <data name="AssociationHeader" xml:space="preserve"><value>.mydraw 檔案關聯</value></data>
@@ -166,9 +181,24 @@
   <data name="FontWeightSemiBold.Content" xml:space="preserve"><value>半粗</value></data>
   <data name="FontWeightBold.Content" xml:space="preserve"><value>粗</value></data>
   <data name="FontWeightBlack.Content" xml:space="preserve"><value>特粗</value></data>
+  <data name="BoldToggle.Content" xml:space="preserve"><value>粗體</value></data>
+  <data name="BoldToggle.AutomationProperties.Name" xml:space="preserve"><value>粗體</value></data>
   <data name="GroupMenuItem.Text" xml:space="preserve"><value>群組</value></data>
   <data name="UngroupMenuItem.Text" xml:space="preserve"><value>取消群組</value></data>
   <data name="GroupSectionHeader.Text" xml:space="preserve"><value>群組</value></data>
   <data name="GroupButton.Content" xml:space="preserve"><value>群組</value></data>
   <data name="UngroupButton.Content" xml:space="preserve"><value>取消群組</value></data>
+  <data name="InspectorTitle.Text" xml:space="preserve"><value>屬性</value></data>
+  <data name="InspectorCollapseButton.ToolTipService.ToolTip" xml:space="preserve"><value>收合屬性面板</value></data>
+  <data name="InspectorCollapseButton.AutomationProperties.Name" xml:space="preserve"><value>收合屬性面板</value></data>
+  <data name="InspectorExpandButton.ToolTipService.ToolTip" xml:space="preserve"><value>展開屬性面板</value></data>
+  <data name="InspectorExpandButton.AutomationProperties.Name" xml:space="preserve"><value>展開屬性面板</value></data>
+  <data name="CanvasZoomLabel.Text" xml:space="preserve"><value>縮放</value></data>
+  <data name="ShowGridLabel.Text" xml:space="preserve"><value>顯示格線</value></data>
+  <data name="SnapToGridLabel.Text" xml:space="preserve"><value>吸附至格線</value></data>
+  <data name="AutoSelectToolLabel.Text" xml:space="preserve"><value>點擊物件自動選擇選取工具</value></data>
+  <data name="CanvasSizeLabel.Text" xml:space="preserve"><value>畫布尺寸</value></data>
+  <data name="PreferencesAutoSwitchToSelectHeader" xml:space="preserve"><value>畫圖後自動切換到選取工具</value></data>
+  <data name="ToggleOn" xml:space="preserve"><value>開啟</value></data>
+  <data name="ToggleOff" xml:space="preserve"><value>關閉</value></data>
 </root>

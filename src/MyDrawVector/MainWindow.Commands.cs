@@ -129,10 +129,11 @@ public sealed partial class MainWindow
                             CenterX = center.X,
                             CenterY = center.Y,
                             Width = Math.Max(240, Math.Min(640, text.Length * 16)),
-                            Height = 100,
+                            Height = 60,
                         },
                     };
                     ApplyTextStyle(textObject);
+                    textObject.Transform.Height = ExportTextLayout.MeasureContentHeight(textObject);
                     _viewModel.AddObject(textObject);
                     _viewModel.SetStatus("已貼上文字");
                     return;
@@ -640,6 +641,17 @@ public sealed partial class MainWindow
             AppThemePalette.All.ToList().FindIndex(option => option.Id == _themeColor));
         themeColorCombo.SelectionChanged += ThemeColorCombo_SelectionChanged;
 
+        var autoSwitchToSelectToggle = new ToggleSwitch
+        {
+            Header = _resourceLoader.GetString("PreferencesAutoSwitchToSelectHeader"),
+            OnContent = _resourceLoader.GetString("ToggleOn"),
+            OffContent = _resourceLoader.GetString("ToggleOff"),
+            IsOn = _settings.Current.AutoSwitchToSelectAfterDraw,
+        };
+        AutomationProperties.SetName(
+            autoSwitchToSelectToggle,
+            _resourceLoader.GetString("PreferencesAutoSwitchToSelectHeader"));
+
         var registerButton = new Button { Content = _resourceLoader.GetString("RegisterAssociation") };
         registerButton.Click += RegisterAssociation_Click;
         var unregisterButton = new Button { Content = _resourceLoader.GetString("UnregisterAssociation") };
@@ -661,6 +673,7 @@ public sealed partial class MainWindow
         };
         content.Children.Add(themeCombo);
         content.Children.Add(themeColorCombo);
+        content.Children.Add(autoSwitchToSelectToggle);
         content.Children.Add(new TextBlock { Text = _resourceLoader.GetString("AssociationHeader"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
         content.Children.Add(associationButtons);
 
@@ -692,6 +705,7 @@ public sealed partial class MainWindow
         var mode = (themeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "System";
         _themeMode = mode;
         _settings.Current.ThemeMode = mode;
+        _settings.Current.AutoSwitchToSelectAfterDraw = autoSwitchToSelectToggle.IsOn;
         _settings.Save();
         ApplyTheme();
         _viewModel.SetStatus("已套用偏好設定");

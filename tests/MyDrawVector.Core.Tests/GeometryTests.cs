@@ -221,4 +221,166 @@ public sealed class GeometryTests
         Assert.Equal(100, bounds.Bottom, 3);
         Assert.True(bounds.Height < polygon.Transform.GetBounds().Height - 40);
     }
+
+    [Theory]
+    [InlineData(ShapeKind.Line)]
+    [InlineData(ShapeKind.Arrow)]
+    public void HorizontalAndVerticalLine_HitTestAndGeometryWork(ShapeKind kind)
+    {
+        var horizontal = new ShapeObject
+        {
+            Kind = kind,
+            Transform = new ObjectTransform
+            {
+                CenterX = 150,
+                CenterY = 100,
+                Width = 200,
+                Height = 0,
+            },
+            StrokeWidth = 2,
+        };
+
+        var horizontalPoints = ExportGeometry.BuildLinePoints(horizontal);
+        Assert.Equal(0, horizontalPoints[0].Y, 4);
+        Assert.Equal(0, horizontalPoints[1].Y, 4);
+        Assert.Equal(200, horizontalPoints[1].X, 4);
+        Assert.True(horizontal.HitTest(new PointD(150, 100)));
+        Assert.True(horizontal.HitTest(new PointD(150, 106)));
+        Assert.False(horizontal.HitTest(new PointD(150, 120)));
+
+        var vertical = new ShapeObject
+        {
+            Kind = kind,
+            Transform = new ObjectTransform
+            {
+                CenterX = 100,
+                CenterY = 150,
+                Width = 0,
+                Height = 200,
+            },
+            StrokeWidth = 2,
+        };
+
+        var verticalPoints = ExportGeometry.BuildLinePoints(vertical);
+        Assert.Equal(0, verticalPoints[0].X, 4);
+        Assert.Equal(0, verticalPoints[1].X, 4);
+        Assert.Equal(200, verticalPoints[1].Y, 4);
+        Assert.True(vertical.HitTest(new PointD(100, 150)));
+        Assert.True(vertical.HitTest(new PointD(106, 150)));
+        Assert.False(vertical.HitTest(new PointD(120, 150)));
+    }
+
+    [Fact]
+    public void ExportTextLayout_FitFontSize_FindsLargestFittingFontAndClamps()
+    {
+        var text = new TextObject
+        {
+            Text = "文字測試",
+            FontFamily = "Microsoft JhengHei",
+            FontSize = 32,
+            LineSpacing = 1.2,
+            Transform = new ObjectTransform { Width = 320, Height = 90 },
+        };
+
+        var mediumFit = ExportTextLayout.FitFontSize(text, 320, 90);
+        var largerFit = ExportTextLayout.FitFontSize(text, 640, 180);
+        var narrowerFit = ExportTextLayout.FitFontSize(text, 120, 90);
+        var tinyFit = ExportTextLayout.FitFontSize(text, 8, 8);
+        var hugeFit = ExportTextLayout.FitFontSize(text, 5000, 1200);
+
+        Assert.Equal(500, TextObject.MaxFontSize);
+        Assert.InRange(mediumFit, TextObject.MinFontSize, TextObject.MaxFontSize);
+        Assert.True(largerFit > mediumFit);
+        Assert.True(narrowerFit < mediumFit);
+        Assert.Equal(TextObject.MinFontSize, tinyFit);
+        Assert.Equal(TextObject.MaxFontSize, hugeFit);
+
+        // Verify the fitted font size actually lays out within the target height.
+        text.Transform.Width = 120;
+        text.Transform.Height = 90;
+        text.FontSize = narrowerFit;
+        var layout = ExportTextLayout.Build(text);
+        Assert.True(layout.Lines.Count * layout.LineHeight <= text.Transform.Height + 0.5);
+    }
+
+    [Fact]
+    public void ExportTextLayout_FitFontSize_HandlesMultiLineAndHeightLimit()
+    {
+        var text = new TextObject
+        {
+            Text = "第一行\n第二行\n第三行",
+            FontFamily = "Microsoft JhengHei",
+            FontSize = 32,
+            LineSpacing = 1.2,
+        };
+
+        var fitted = ExportTextLayout.FitFontSize(text, 400, 120);
+        Assert.InRange(fitted, TextObject.MinFontSize, 40);
+
+        text.Transform.Width = 400;
+        text.Transform.Height = 120;
+        text.FontSize = fitted;
+        var layout = ExportTextLayout.Build(text);
+        Assert.Equal(3, layout.Lines.Count);
+        Assert.True(layout.Lines.Count * layout.LineHeight <= 120.5);
+    }
+
+    [Fact]
+    public void ExportTextLayout_Build_VerticallyCentersTextWithinTallerBox()
+    {
+        var text = new TextObject
+        {
+            Text = "文字",
+            FontFamily = "Microsoft JhengHei",
+            FontSize = 32,
+            LineSpacing = 1.2,
+            Transform = new ObjectTransform { Width = 320, Height = 120 },
+        };
+
+        var layout = ExportTextLayout.Build(text);
+        Assert.Single(layout.Lines);
+        Assert.True(layout.TopOffset > 20);
+
+        var tightHeight = ExportTextLayout.MeasureContentHeight(text);
+        Assert.InRange(tightHeight, 40, 65);
+
+        text.Text = "第一行\n第二行";
+        var multiLineHeight = ExportTextLayout.MeasureContentHeight(text);
+        Assert.True(multiLineHeight > tightHeight);
+
+        var mingLiu = new TextObject
+        {
+            Text = "文字",
+            FontFamily = "細明體",
+            FontSize = 100,
+            LineSpacing = 1.2,
+            Transform = new ObjectTransform { Width = 320, Height = 120 },
+        };
+        var mingLiuLayout = ExportTextLayout.GetCanvasLayout(mingLiu);
+        Assert.False(mingLiuLayout.IsMultiLine);
+        Assert.True(mingLiuLayout.TopOffset > 10);
+
+        var kai = new TextObject
+        {
+            Text = "文字",
+            FontFamily = "標楷體",
+            FontSize = 100,
+            LineSpacing = 1.2,
+            Transform = new ObjectTransform { Width = 320, Height = 120 },
+        };
+        var kaiLayout = ExportTextLayout.GetCanvasLayout(kai);
+        Assert.True(kaiLayout.TopOffset > 0);
+
+        var jhengHei = new TextObject
+        {
+            Text = "文字",
+            FontFamily = "Microsoft JhengHei",
+            FontSize = 100,
+            LineSpacing = 1.2,
+            Transform = new ObjectTransform { Width = 320, Height = 120 },
+        };
+        var jhengHeiLayout = ExportTextLayout.GetCanvasLayout(jhengHei);
+        Assert.False(jhengHeiLayout.IsMultiLine);
+        Assert.True(jhengHeiLayout.TopOffset < 0);
+    }
 }

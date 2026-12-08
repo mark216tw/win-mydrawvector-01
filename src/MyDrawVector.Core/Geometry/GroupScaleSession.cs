@@ -1,3 +1,4 @@
+using MyDrawVector.Core.Export;
 using MyDrawVector.Core.Models;
 
 namespace MyDrawVector.Core.Geometry;
@@ -146,6 +147,15 @@ public sealed class GroupScaleSession
             member.Item.Transform.CenterY = target.CenterY;
             member.Item.Transform.Width = target.Width;
             member.Item.Transform.Height = target.Height;
+            if (member.Item is TextObject textItem)
+            {
+                var changesX = Math.Abs(clampedX - 1.0) > 1e-6;
+                var changesY = Math.Abs(clampedY - 1.0) > 1e-6;
+                if (changesX || changesY)
+                {
+                    textItem.FontSize = ExportTextLayout.FitFontSize(textItem);
+                }
+            }
         }
     }
 }

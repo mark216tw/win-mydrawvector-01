@@ -305,7 +305,7 @@ public static class RasterExporter
             return;
         }
 
-        var fontSize = Math.Clamp(text.FontSize, 6, 300);
+        var fontSize = Math.Clamp(text.FontSize, 6, TextObject.MaxFontSize);
         var weight = text.FontWeight > 0 ? text.FontWeight : text.Bold ? 700 : 400;
         var typeface = ExportFontResolver.GetTypeface(text.FontFamily, weight, text.Italic);
         var color = ToSKColor(ExportColor.Parse(text.Color).WithOpacity(opacity));
@@ -342,7 +342,7 @@ public static class RasterExporter
                 continue;
             }
 
-            var baselineY = (float)((i * layout.LineHeight) + layout.Baseline);
+            var baselineY = (float)(layout.TopOffset + (i * layout.LineHeight) + layout.Baseline);
             canvas.DrawText(line, anchorX, baselineY, skAlign, font, paint);
 
             if (text.Underline)
@@ -354,7 +354,7 @@ public static class RasterExporter
                     TextAlign.Right => width - lineWidth,
                     _ => 0f,
                 };
-                var underlineY = (float)((i * layout.LineHeight) + (fontSize * 0.94));
+                var underlineY = (float)(layout.TopOffset + (i * layout.LineHeight) + (fontSize * 0.94));
                 using var underlinePaint = new SKPaint
                 {
                     Color = color,

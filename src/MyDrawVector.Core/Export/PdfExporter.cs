@@ -215,7 +215,7 @@ public static class PdfExporter
             return;
         }
 
-        var fontSize = Math.Clamp(text.FontSize, 6, 300);
+        var fontSize = Math.Clamp(text.FontSize, 6, TextObject.MaxFontSize);
         var weight = text.FontWeight > 0 ? text.FontWeight : text.Bold ? 700 : 400;
         var style = weight switch
         {
@@ -238,7 +238,7 @@ public static class PdfExporter
         var width = Math.Max(1, text.Transform.Width);
         for (var i = 0; i < layout.Lines.Count; i++)
         {
-            var rect = new XRect(0, i * layout.LineHeight, width, layout.LineHeight);
+            var rect = new XRect(0, layout.TopOffset + (i * layout.LineHeight), width, layout.LineHeight);
             graphics.DrawString(layout.Lines[i], font, brush, rect, format);
         }
 
@@ -257,7 +257,7 @@ public static class PdfExporter
                 TextAlign.Right => width - lineWidth,
                 _ => 0,
             };
-            var y = (i * layout.LineHeight) + (fontSize * 0.94);
+            var y = layout.TopOffset + (i * layout.LineHeight) + (fontSize * 0.94);
             graphics.DrawLine(underline, startX, y, startX + lineWidth, y);
         }
     }

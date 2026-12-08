@@ -401,7 +401,7 @@ public sealed partial class MainWindow
         FrameworkElement visual = item switch
         {
             ShapeObject shape => CreateShapeVisual(shape),
-            TextObject => new TextBlock { TextWrapping = TextWrapping.Wrap, IsHitTestVisible = false },
+            TextObject => CreateTextVisual(),
             ImageObject => new Image { Stretch = Stretch.Fill, IsHitTestVisible = false },
             PathObject => new XamlPath { IsHitTestVisible = false },
             PolygonObject => new XamlPath { IsHitTestVisible = false },
@@ -448,8 +448,8 @@ public sealed partial class MainWindow
             case ShapeObject shape when visual is XamlPath path:
                 UpdateShapePath(path, shape);
                 break;
-            case TextObject text when visual is TextBlock textBlock:
-                UpdateTextBlock(textBlock, text);
+            case TextObject text when visual is Canvas textContainer && textContainer.Children.Count > 0 && textContainer.Children[0] is TextBlock textBlock:
+                UpdateTextBlock(textContainer, textBlock, text);
                 break;
             case ImageObject image when visual is Image imageControl:
                 UpdateImage(imageControl, image);
@@ -530,13 +530,28 @@ public sealed partial class MainWindow
         return family;
     }
 
-    private void UpdateTextBlock(TextBlock block, TextObject model)
+    private static Canvas CreateTextVisual()
     {
+        var container = new Canvas { IsHitTestVisible = false };
+        container.Children.Add(new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Top,
+            IsHitTestVisible = false,
+        });
+        return container;
+    }
+
+    private void UpdateTextBlock(Canvas container, TextBlock block, TextObject model)
+    {
+        container.Width = model.Transform.Width;
+        container.Height = model.Transform.Height;
+
         block.Width = model.Transform.Width;
-        block.Height = model.Transform.Height;
+        block.Height = double.NaN;
         block.Text = model.Text;
         block.FontFamily = GetCachedFontFamily(model.FontFamily);
-        block.FontSize = Math.Clamp(model.FontSize, 6, 300);
+        block.FontSize = Math.Clamp(model.FontSize, 6, TextObject.MaxFontSize);
         block.FontWeight = ToFontWeight(SelectionPropertyService.GetEffectiveFontWeight(model));
         block.FontStyle = model.Italic ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal;
         block.TextDecorations = model.Underline ? Windows.UI.Text.TextDecorations.Underline : Windows.UI.Text.TextDecorations.None;
@@ -548,10 +563,25 @@ public sealed partial class MainWindow
             _ => TextAlignment.Left,
         };
         block.TextWrapping = TextWrapping.Wrap;
-        block.LineHeight = Math.Max(1, model.FontSize * model.LineSpacing);
-        block.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+
+        var layout = ExportTextLayout.GetCanvasLayout(model);
+        if (layout.IsMultiLine)
+        {
+            block.LineHeight = Math.Max(1, model.FontSize * model.LineSpacing);
+            block.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+        }
+        else
+        {
+            block.LineHeight = 0;
+            block.LineStackingStrategy = LineStackingStrategy.MaxHeight;
+        }
+
+        block.Margin = new Thickness(0);
         block.VerticalAlignment = VerticalAlignment.Top;
         block.IsTextSelectionEnabled = false;
+
+        Canvas.SetLeft(block, 0);
+        Canvas.SetTop(block, layout.TopOffset);
     }
 
     private static int GetFontWeightIndex(int weight)
@@ -762,14 +792,12 @@ public sealed partial class MainWindow
             var bounds = _viewModel.GetSelectionBounds();
             _overlayRenderer.RenderMultiSelection(
                 OverlayCanvas,
-                selection,
                 bounds,
                 WorldToScreen,
                 GetGroupHandleScreenPoints(bounds),
                 GetGroupRotationHandleScreenPoints(bounds),
                 _hoveredHandleIndex,
-                _moveEdgeSnapPreview,
-                showMemberOutlines: !GroupService.IsSingleGroup(selection));
+                _moveEdgeSnapPreview);
             PositionSelectionActions();
             return;
         }
@@ -888,9 +916,23 @@ public sealed partial class MainWindow
         SelectionActions.Visibility = Visibility.Collapsed;
     }
 
+    private static bool IsLineShape(SceneObject item)
+    {
+        return item is ShapeObject { Kind: ShapeKind.Line or ShapeKind.Arrow };
+    }
+
     private Point[] GetHandleScreenPoints(SceneObject item)
     {
         var transform = item.Transform;
+        if (IsLineShape(item))
+        {
+            return
+            [
+                WorldToScreen(transform.LocalToWorld(new PointD(0, 0))),
+                WorldToScreen(transform.LocalToWorld(new PointD(transform.Width, transform.Height))),
+            ];
+        }
+
         var local = new[]
         {
             new PointD(0, 0),
@@ -908,6 +950,11 @@ public sealed partial class MainWindow
 
     private (Point Anchor, Point Handle)? GetRotationHandleScreenPoints(SceneObject item)
     {
+        if (IsLineShape(item))
+        {
+            return null;
+        }
+
         var transform = item.Transform;
         var offset = 24 / Math.Max(0.1, _zoom);
         var anchorY = transform.FlipV ? transform.Height : 0;
@@ -924,10 +971,11 @@ public sealed partial class MainWindow
             return -1;
         }
 
+        var hitRadius = IsLineShape(item) ? HandleRadius + 2 : HandleRadius;
         var handles = GetHandleScreenPoints(item);
         for (var i = 0; i < handles.Length; i++)
         {
-            if (Distance(handles[i], screenPoint) <= HandleRadius)
+            if (Distance(handles[i], screenPoint) <= hitRadius)
             {
                 return i;
             }

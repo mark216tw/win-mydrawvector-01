@@ -1086,7 +1086,6 @@ public sealed partial class MainWindow
 
     private void RenderPolygonEditOverlay(PolygonObject polygon)
     {
-        HideSelectionActions();
         _overlayRenderer.RenderSingleSelection(
             OverlayCanvas,
             polygon,
@@ -1095,6 +1094,7 @@ public sealed partial class MainWindow
             GetRotationHandleScreenPoints(polygon),
             _hoveredHandleIndex,
             _moveEdgeSnapPreview);
+        PositionSelectionActions();
         var accentBrush = ColorHelper.Brush("#FF1E90FF");
 
         // Draw screen-space contour guide

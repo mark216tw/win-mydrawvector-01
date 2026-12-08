@@ -126,6 +126,7 @@ public sealed class SelectionPropertyTests
         Assert.False(summary.FontFamily.IsMixed);
         Assert.True(summary.FontSize.IsMixed);
         Assert.True(summary.FontWeight.IsMixed);
+        Assert.True(summary.Bold.IsMixed);
         Assert.False(summary.TextColor.IsMixed);
         Assert.True(summary.Italic.IsMixed);
         Assert.False(summary.Underline.IsMixed);
@@ -177,6 +178,28 @@ public sealed class SelectionPropertyTests
             Assert.True(t.Italic);
             Assert.Equal(TextAlign.Center, t.Align);
         });
+
+        Assert.True(SelectionPropertyService.ApplyFontSize(texts, 500));
+        Assert.All(texts.Cast<TextObject>(), t => Assert.Equal(500, t.FontSize));
+        Assert.False(SelectionPropertyService.ApplyFontSize(texts, 600));
+
+        Assert.True(SelectionPropertyService.ApplyFontWeight(texts, 700));
+        var boldSummary = SelectionPropertyService.Summarize(texts);
+        Assert.False(boldSummary.Bold.IsMixed);
+        Assert.True(boldSummary.Bold.Value);
+        Assert.All(texts.Cast<TextObject>(), t => Assert.True(t.Bold));
+
+        t2.FontWeight = 900;
+        var heavyBoldSummary = SelectionPropertyService.Summarize(texts);
+        Assert.True(heavyBoldSummary.FontWeight.IsMixed);
+        Assert.False(heavyBoldSummary.Bold.IsMixed);
+        Assert.True(heavyBoldSummary.Bold.Value);
+
+        Assert.True(SelectionPropertyService.ApplyFontWeight(texts, 400));
+        var normalSummary = SelectionPropertyService.Summarize(texts);
+        Assert.False(normalSummary.Bold.IsMixed);
+        Assert.False(normalSummary.Bold.Value);
+        Assert.All(texts.Cast<TextObject>(), t => Assert.False(t.Bold));
 
         var p1 = new PolygonObject
         {

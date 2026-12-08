@@ -1,3 +1,4 @@
+using MyDrawVector.Core.Export;
 using MyDrawVector.Core.Geometry;
 using MyDrawVector.Core.Models;
 using Xunit;
@@ -218,6 +219,30 @@ public sealed class GroupTransformTests
         var polygonCorner = PolygonGeometry.GetWorldVertices(polygon)[0];
         Assert.Equal(shapeBottomRight.X, polygonCorner.X, 1e-3);
         Assert.Equal(shapeBottomRight.Y, polygonCorner.Y, 1e-3);
+    }
+
+    [Fact]
+    public void GroupScaleSession_ScalesTextObjectFontSize()
+    {
+        var rect = new ShapeObject
+        {
+            Kind = ShapeKind.Rectangle,
+            Transform = new ObjectTransform { CenterX = 100, CenterY = 100, Width = 100, Height = 60 },
+        };
+        var text = new TextObject
+        {
+            FontSize = 32,
+            Transform = new ObjectTransform { CenterX = 200, CenterY = 100, Width = 200, Height = 80 },
+        };
+
+        var session = GroupScaleSession.Create([rect, text]);
+        session.Apply(new PointD(50, 70), scaleX: 1.5, scaleY: 1.5, minObjectSize: 8);
+
+        var expected = ExportTextLayout.FitFontSize(text, 300, 120);
+        Assert.Equal(expected, text.FontSize, 1e-3);
+        Assert.True(text.FontSize > 32);
+        Assert.Equal(300, text.Transform.Width, 1e-3);
+        Assert.Equal(120, text.Transform.Height, 1e-3);
     }
 
     private static PolygonObject CreatePolygon(double rotation, bool flipH, params PointD[] worldPoints)

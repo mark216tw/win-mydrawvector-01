@@ -13,7 +13,6 @@ namespace MyDrawVector.Services;
 public sealed class CanvasOverlayRenderer
 {
     private readonly SolidColorBrush _selectionBrush = new(Colors.DodgerBlue);
-    private readonly SolidColorBrush _groupItemBrush = new(Color.FromArgb(150, 0, 120, 215));
     private readonly SolidColorBrush _whiteBrush = new(Colors.White);
     private readonly SolidColorBrush _snapStrokeBrush = new(Color.FromArgb(255, 240, 128, 0));
     private readonly SolidColorBrush _snapFillBrush = new(Color.FromArgb(48, 240, 128, 0));
@@ -21,7 +20,6 @@ public sealed class CanvasOverlayRenderer
     private readonly Canvas _poolCanvas;
     private readonly Polygon _singleOutline;
     private readonly Rectangle _groupOutline;
-    private readonly List<Polygon> _groupItemOutlines = [];
     private readonly Rectangle[] _resizeHandles = new Rectangle[8];
     private readonly Line _rotationLine;
     private readonly Ellipse _rotationHandle;
@@ -144,54 +142,39 @@ public sealed class CanvasOverlayRenderer
     {
         EnsureAttached(host);
         _groupOutline.Visibility = Visibility.Collapsed;
-        HideGroupItemOutlines(0);
 
-        var corners = selected.Transform.GetWorldCorners();
-        for (var i = 0; i < 4; i++)
+        var isLine = selected is ShapeObject { Kind: ShapeKind.Line or ShapeKind.Arrow };
+        if (isLine)
         {
-            _singleOutline.Points[i] = worldToScreen(corners[i]);
+            _singleOutline.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            var corners = selected.Transform.GetWorldCorners();
+            for (var i = 0; i < 4; i++)
+            {
+                _singleOutline.Points[i] = worldToScreen(corners[i]);
+            }
+
+            _singleOutline.Visibility = Visibility.Visible;
         }
 
-        _singleOutline.Visibility = Visibility.Visible;
-        UpdateHandles(handles, hoveredHandleIndex);
+        UpdateHandles(handles, hoveredHandleIndex, circular: isLine);
         UpdateRotation(rotation, hoveredHandleIndex == 8);
         UpdateSnapPreview(snapPreview, worldToScreen);
     }
 
     public void RenderMultiSelection(
         Canvas host,
-        IReadOnlyList<SceneObject> selection,
         RectD bounds,
         Func<PointD, Point> worldToScreen,
         Point[] handles,
         (Point Anchor, Point Handle) rotation,
         int hoveredHandleIndex,
-        PointD? snapPreview,
-        bool showMemberOutlines = true)
+        PointD? snapPreview)
     {
         EnsureAttached(host);
         _singleOutline.Visibility = Visibility.Collapsed;
-
-        if (showMemberOutlines)
-        {
-            for (var i = 0; i < selection.Count; i++)
-            {
-                var outline = GetOrCreateGroupItemOutline(i);
-                var corners = selection[i].Transform.GetWorldCorners();
-                for (var c = 0; c < 4; c++)
-                {
-                    outline.Points[c] = worldToScreen(corners[c]);
-                }
-
-                outline.Visibility = Visibility.Visible;
-            }
-
-            HideGroupItemOutlines(selection.Count);
-        }
-        else
-        {
-            HideGroupItemOutlines(0);
-        }
 
         var topLeft = worldToScreen(new PointD(bounds.X, bounds.Y));
         var bottomRight = worldToScreen(new PointD(bounds.Right, bounds.Bottom));
@@ -201,7 +184,7 @@ public sealed class CanvasOverlayRenderer
         Canvas.SetTop(_groupOutline, topLeft.Y);
         _groupOutline.Visibility = Visibility.Visible;
 
-        UpdateHandles(handles, hoveredHandleIndex);
+        UpdateHandles(handles, hoveredHandleIndex, circular: false);
         UpdateRotation(rotation, hoveredHandleIndex == 8);
         UpdateSnapPreview(snapPreview, worldToScreen);
     }
@@ -217,47 +200,22 @@ public sealed class CanvasOverlayRenderer
         _poolCanvas.Visibility = Visibility.Visible;
     }
 
-    private Polygon GetOrCreateGroupItemOutline(int index)
+    private void UpdateHandles(Point[] handles, int hoveredHandleIndex, bool circular = false)
     {
-        while (_groupItemOutlines.Count <= index)
-        {
-            var outline = new Polygon
-            {
-                Stroke = _groupItemBrush,
-                StrokeThickness = 1,
-                Fill = null,
-                IsHitTestVisible = false,
-                Visibility = Visibility.Collapsed,
-            };
-            for (var i = 0; i < 4; i++)
-            {
-                outline.Points.Add(default);
-            }
-
-            _groupItemOutlines.Add(outline);
-            _poolCanvas.Children.Insert(0, outline);
-        }
-
-        return _groupItemOutlines[index];
-    }
-
-    private void HideGroupItemOutlines(int startIndex)
-    {
-        for (var i = startIndex; i < _groupItemOutlines.Count; i++)
-        {
-            _groupItemOutlines[i].Visibility = Visibility.Collapsed;
-        }
-    }
-
-    private void UpdateHandles(Point[] handles, int hoveredHandleIndex)
-    {
+        var size = circular ? 11.0 : 9.0;
+        var half = size / 2.0;
+        var radius = circular ? half : 1.0;
         var count = Math.Min(handles.Length, _resizeHandles.Length);
         for (var i = 0; i < count; i++)
         {
             var rect = _resizeHandles[i];
+            rect.Width = size;
+            rect.Height = size;
+            rect.RadiusX = radius;
+            rect.RadiusY = radius;
             rect.Fill = i == hoveredHandleIndex ? _selectionBrush : _whiteBrush;
-            Canvas.SetLeft(rect, handles[i].X - 4.5);
-            Canvas.SetTop(rect, handles[i].Y - 4.5);
+            Canvas.SetLeft(rect, handles[i].X - half);
+            Canvas.SetTop(rect, handles[i].Y - half);
             rect.Visibility = Visibility.Visible;
         }
 

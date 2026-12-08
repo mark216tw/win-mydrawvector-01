@@ -84,6 +84,7 @@ public static class SelectionPropertyService
         PropertyState<string> fontFamily = default;
         PropertyState<double> fontSize = default;
         PropertyState<int> fontWeight = default;
+        PropertyState<bool> bold = default;
         PropertyState<string> textColor = default;
         PropertyState<bool> italic = default;
         PropertyState<bool> underline = default;
@@ -94,6 +95,7 @@ public static class SelectionPropertyService
             fontFamily = AggregateString(selection, o => ((TextObject)o).FontFamily);
             fontSize = AggregateDouble(selection, o => ((TextObject)o).FontSize);
             fontWeight = AggregateInt(selection, o => GetEffectiveFontWeight((TextObject)o));
+            bold = AggregateBool(selection, o => GetEffectiveFontWeight((TextObject)o) >= 700);
             textColor = AggregateString(selection, o => ((TextObject)o).Color);
             italic = AggregateBool(selection, o => ((TextObject)o).Italic);
             underline = AggregateBool(selection, o => ((TextObject)o).Underline);
@@ -127,6 +129,7 @@ public static class SelectionPropertyService
             FontFamily = fontFamily,
             FontSize = fontSize,
             FontWeight = fontWeight,
+            Bold = bold,
             TextColor = textColor,
             Italic = italic,
             Underline = underline,
@@ -492,7 +495,7 @@ public static class SelectionPropertyService
         double fontSize,
         Action? onBeforeFirstChange = null)
     {
-        var clamped = Math.Clamp(fontSize, 8, 200);
+        var clamped = Math.Clamp(fontSize, TextObject.MinFontSize, TextObject.MaxFontSize);
         return ApplyTo<TextObject>(
             selection,
             text => Math.Abs(text.FontSize - clamped) > Epsilon,

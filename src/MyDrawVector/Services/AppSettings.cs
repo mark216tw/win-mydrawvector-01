@@ -18,6 +18,8 @@ public sealed class AppSettings
 
     public bool AutoSelectToolOnObjectClick { get; set; }
 
+    public bool AutoSwitchToSelectAfterDraw { get; set; }
+
     public string ThemeMode { get; set; } = string.Empty;
 
     public string ThemeColor { get; set; } = AppThemePalette.DefaultId;

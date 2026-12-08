@@ -56,6 +56,8 @@ public sealed class SelectionPropertySummary
 
     public PropertyState<int> FontWeight { get; init; }
 
+    public PropertyState<bool> Bold { get; init; }
+
     public PropertyState<string> TextColor { get; init; }
 
     public PropertyState<bool> Italic { get; init; }

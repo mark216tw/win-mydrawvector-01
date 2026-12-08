@@ -244,7 +244,7 @@ public static class SvgExporter
         writer.WriteStartElement("text", SvgNamespace);
         writer.WriteAttributeString("xml", "space", "http://www.w3.org/XML/1998/namespace", "preserve");
         writer.WriteAttributeString("font-family", text.FontFamily);
-        writer.WriteAttributeString("font-size", Format(Math.Clamp(text.FontSize, 6, 300)));
+        writer.WriteAttributeString("font-size", Format(Math.Clamp(text.FontSize, 6, TextObject.MaxFontSize)));
 
         var weight = text.FontWeight > 0 ? text.FontWeight : text.Bold ? 700 : 400;
         writer.WriteAttributeString("font-weight", weight.ToString(CultureInfo.InvariantCulture));
@@ -283,7 +283,7 @@ public static class SvgExporter
         {
             writer.WriteStartElement("tspan", SvgNamespace);
             writer.WriteAttributeString("x", Format(x));
-            writer.WriteAttributeString("y", Format(layout.Baseline + (i * layout.LineHeight)));
+            writer.WriteAttributeString("y", Format(layout.TopOffset + layout.Baseline + (i * layout.LineHeight)));
             writer.WriteString(layout.Lines[i]);
             writer.WriteEndElement();
         }

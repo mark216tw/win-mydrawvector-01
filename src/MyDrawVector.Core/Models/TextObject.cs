@@ -2,6 +2,10 @@ namespace MyDrawVector.Core.Models;
 
 public sealed class TextObject : SceneObject
 {
+    public const double MinFontSize = 8;
+
+    public const double MaxFontSize = 500;
+
     public string Text { get; set; } = "文字";
 
     public string FontFamily { get; set; } = "Microsoft JhengHei";

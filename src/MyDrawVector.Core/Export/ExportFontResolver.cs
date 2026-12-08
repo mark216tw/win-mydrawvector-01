@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using PdfSharp.Fonts;
 using SkiaSharp;
 
@@ -7,15 +8,19 @@ internal static class ExportFontResolver
 {
     private static readonly object Sync = new();
     private static readonly Dictionary<string, byte[]> FontData = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<(string Family, int Weight, bool Italic), SKTypeface> Typefaces = new();
     private static bool _registered;
 
     public static SKTypeface GetTypeface(string? familyName, int weight, bool italic)
     {
         var family = string.IsNullOrWhiteSpace(familyName) ? "Segoe UI" : familyName.Trim();
-        var slant = italic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright;
-        return SKTypeface.FromFamilyName(family, new SKFontStyle(weight, 5, slant))
-            ?? SKTypeface.FromFamilyName(family)
-            ?? SKTypeface.Default;
+        return Typefaces.GetOrAdd((family, weight, italic), static key =>
+        {
+            var slant = key.Italic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright;
+            return SKTypeface.FromFamilyName(key.Family, new SKFontStyle(key.Weight, 5, slant))
+                ?? SKTypeface.FromFamilyName(key.Family)
+                ?? SKTypeface.Default;
+        });
     }
 
     public static void EnsureRegistered()

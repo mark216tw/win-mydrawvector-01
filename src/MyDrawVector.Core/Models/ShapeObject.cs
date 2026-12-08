@@ -54,6 +54,20 @@ public sealed class ShapeObject : SceneObject
     {
         var width = Transform.Width;
         var height = Transform.Height;
+        if (Kind is ShapeKind.Line or ShapeKind.Arrow)
+        {
+            if (width <= 0 && height <= 0)
+            {
+                return false;
+            }
+
+            var minHitBand = Math.Max(16.0, StrokeWidth + 8.0);
+            var padX = Math.Max(0, (minHitBand - width) / 2.0);
+            var padY = Math.Max(0, (minHitBand - height) / 2.0);
+            return local.X >= -padX && local.X <= width + padX &&
+                   local.Y >= -padY && local.Y <= height + padY;
+        }
+
         if (width <= 0 || height <= 0)
         {
             return false;
